@@ -3421,20 +3421,23 @@ function renderPoTable(){
   });
 
   // totals for the currently filtered set — 총액 vs 지급(완료)액 구분
-  let depositTotal = 0, depositPaid = 0, balanceTotal = 0, balancePaid = 0;
+  // 결제통화(USD/CNY)가 건마다 달라서 통화별로 나눠 더하고, 원화는 건별 환율로 환산해 더한다
+  const T = {};
+  const add = (k, v, cur) => { const t = T[k] = T[k] || {usd:0, cny:0, krw:0}; if(cur === 'CNY') t.cny += v; else t.usd += v; t.krw += toKrwCur(v, cur); };
   filtered.forEach(p=>{
-    const {deposit, balance} = computeAmounts(p);
-    depositTotal += deposit;
-    balanceTotal += balance;
-    if(isDepositDone(p)) depositPaid += deposit;
-    if(p.balanceDate) balancePaid += balance;
+    const {deposit, balance} = computeAmounts(p), cur = p.currency || 'USD';
+    add('dep', deposit, cur); add('bal', balance, cur); add('all', deposit + balance, cur);
+    if(isDepositDone(p)){ add('depPaid', deposit, cur); } else add('unpaid', deposit, cur);
+    if(p.balanceDate){ add('balPaid', balance, cur); } else add('unpaid', balance, cur);
   });
-  const depositUnpaid = depositTotal - depositPaid;
-  const balanceUnpaid = balanceTotal - balancePaid;
-  const grandTotal = depositTotal + balanceTotal;
-  const grandUnpaid = depositUnpaid + balanceUnpaid;
-  const krw = fxRates.krw || 0;
-  const krwLine = n => krw ? `<span class="ptsub">₩${Math.round(n*krw).toLocaleString()}</span>` : '';
+  const g = k => T[k] || {usd:0, cny:0, krw:0};
+  const mix = (usd, cny) => { const o = [];
+    if(usd) o.push('$'+usd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
+    if(cny) o.push('¥'+cny.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
+    return o.join(' + ') || '0'; };
+  const fmtMoney = k => mix(g(k).usd, g(k).cny);
+  const krwLine = k => g(k).krw ? `<span class="ptsub">₩${Math.round(g(k).krw).toLocaleString()}</span>` : '';
+  const depositTotal='dep', depositPaid='depPaid', balanceTotal='bal', balancePaid='balPaid', grandTotal='all', grandUnpaid='unpaid';
   const totalsEl = document.getElementById('poTotals');
   if(filtered.length === 0){
     totalsEl.innerHTML = '';
