@@ -1319,7 +1319,8 @@
             <div class="fgroup"><label>입고 예정일</label><input type="date" name="warehousePlanned"></div>
             <div class="fgroup"><label>입고일</label><input type="date" name="warehouseDate"></div>
           </div>
-          <div class="frow">
+          <!-- 국내는 받은 수량을 이카운트 구매입력으로 자동 확인하므로 숨김 (예전 값은 그대로 계산에 쓰임) -->
+          <div class="frow" style="display:none">
             <div class="fgroup"><label style="color:#dc2626; font-weight:800;">실제 입고수량<span style="display:block; font-weight:800; color:#dc2626; text-transform:none; font-size:11px; margin-top:2px;">불량/재고 등으로 바뀐 경우만</span></label><input type="number" name="actualQty" min="0" placeholder="예: 950"></div>
             <div class="fgroup"><label style="color:#dc2626; font-weight:800;">실제 입고금액 (KRW)<span style="display:block; font-weight:800; color:#dc2626; text-transform:none; font-size:11px; margin-top:2px;">입력 시 발주금액 대신 사용</span></label><input type="number" step="1" name="actualAmount" placeholder="예: 9500000"></div>
           </div>
