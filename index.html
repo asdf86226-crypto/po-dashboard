@@ -5740,7 +5740,7 @@ function erpBadge(p){
  *   · 다 들어왔으면 입고일(공장입고일) = 마지막 구매입력 일자 → 상태가 공장입고(국내는 입고완료)로 바뀐다
  *   · 일부만 들어왔으면 '입고 300/500' 으로 표시만 하고 입고일은 비워 둔다
  * 이미 직접 넣은 입고일은 건드리지 않는다. 해외 발주서는 플로우텍, 국내는 태성정밀 구매현황에서 찾는다. */
-const RECV_KEY = 'po_dash:recvSig2';
+const RECV_KEY = 'po_dash:recvSig3';
 let recvBusy = false;
 function slipKey(v){
   const m = String(v||'').match(/(\d{4})\D?(\d{1,2})\D?(\d{1,2})\s*-\s*(\d+)/);
@@ -5800,10 +5800,12 @@ async function autoReceiveSync(loud){
     // 분할입고(건 복사)로 같은 발주서를 여러 건이 나눠 쓰면, 구매현황 수량을 어느 건 것인지 나눌 수 없다
     // → 그런 건은 수량으로 판단하지 않고 '발주서 종결'일 때만 채운다
     const slipUse = {};
-    [].concat(pos, domesticPos).forEach(x => { if(x.ecountPoSlip) slipUse[x.ecountPoSlip] = (slipUse[x.ecountPoSlip]||0) + 1; });
+    // 한 발주서에 여러 품목이 함께 들어가는 경우가 많으므로 '같은 발주서 + 같은 품목'일 때만 분할입고로 본다
+    const useKey = x => x.ecountPoSlip + '|' + String(x.itemCode||'').trim();
+    [].concat(pos, domesticPos).forEach(x => { if(x.ecountPoSlip) slipUse[useKey(x)] = (slipUse[useKey(x)]||0) + 1; });
     targets.forEach(({p, dom}) => {
       const co = (p.ecountPoCompany || (dom ? 'taesung' : 'flowtech')) === 'taesung' ? '태성정밀' : '플로우텍';
-      const shared = slipUse[p.ecountPoSlip] > 1;
+      const shared = slipUse[useKey(p)] > 1;
       const lines = shared ? [] : ((maps[co] || {})[slipKey(p.ecountPoSlip)] || []).filter(x => !p.itemCode || !x.c || x.c === String(p.itemCode).trim());
       const closedDate = p.ecountPoClosed ? (isoOfCell(p.ecountPoClosedAt) || isoDate(new Date())) : '';
       if(!lines.length){
