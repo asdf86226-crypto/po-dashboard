@@ -2486,12 +2486,14 @@ function buildSharedProgressHtml(){
     const qtyDisp = (p.actualQty && parseFloat(p.actualQty)!==parseFloat(p.qty))
         ? ('<span class="qty-old">'+fmtQty(p.qty)+'</span> → <b class="qty-new">'+fmtQty(p.actualQty)+'</b>')
         : fmtQty(p.actualQty||p.qty);
+    const orig = domOrigQty(p);
+    const qtyDisp2 = qtyDisp + (orig ? '<br><span style="font-size:10.5px;color:#64748b">발주 '+fmtQty(orig)+'개 중</span>' : '');
     return '<tr class="item" data-sup="'+sharedEsc(p.supplier||'(공급사 미지정)')+'" data-s="'+sharedEsc(search)+'">'
       + '<td class="nm">'+sharedEsc(p.itemName||'-')+badges+'</td>'
       + '<td class="mono">'+sharedEsc(p.itemCode||'-')+'</td>'
       + '<td class="mono col-stock">'+sharedStockCell(p)+'</td>'
       + '<td>'+sharedEsc(p.supplier||'-')+'</td>'
-      + '<td class="mono col-qty">'+qtyDisp+'</td>'
+      + '<td class="mono col-qty">'+qtyDisp2+'</td>'
       + '<td class="mono">'+sharedEsc(p.dueDate||'-')+'</td>'
       + '<td><span class="st '+st[1]+'">'+st[0]+'</span></td>'
       + '<td class="mono">'+sharedDateCell(p.warehouseDate, p.warehousePlanned)+'</td>'
@@ -5436,7 +5438,7 @@ function renderDomTable(){
       <td>${p.requester||'-'}</td>
       <td>${p.itemName||'-'}${apprBadge(p)}${erpBadge(p)}</td>
       <td style="font-family:var(--sans)">${p.itemCode||'-'}${stockSubCell(p)}</td>
-      <td style="font-family:var(--sans)">${p.actualQty && parseFloat(p.actualQty)!==parseFloat(p.qty) ? `<span style="color:#dc2626; text-decoration:line-through;">${fmtQty(p.qty)}</span> → <b style="color:#dc2626; font-size:14px;">${fmtQty(p.actualQty)}</b>` : fmtQty(p.qty)}</td>
+      <td style="font-family:var(--sans)">${p.actualQty && parseFloat(p.actualQty)!==parseFloat(p.qty) ? `<span style="color:#dc2626; text-decoration:line-through;">${fmtQty(p.qty)}</span> → <b style="color:#dc2626; font-size:14px;">${fmtQty(p.actualQty)}</b>` : fmtQty(p.qty)}${domOrigQty(p) ? `<div style="font-size:10.5px; color:var(--console-text-dim); white-space:nowrap;">발주 ${fmtQty(domOrigQty(p))}개 중</div>` : ''}</td>
       <td>${p.supplier||'-'}</td>
       <td class="money">${p.poAmount? fmtKrw(finalDomAmountKrw(p)):'-'}</td>
       <td>${p.dueDate||'-'}</td>
@@ -5898,6 +5900,13 @@ async function autoReceiveSync(loud){
   }catch(e){
     console.warn('[입고 자동 반영] 실패:', e);
   }finally{ recvBusy = false; }
+}
+// 자동으로 나눠진 국내발주 건의 처음 발주 수량 = 같은 발주서·같은 품목 건들의 수량 합
+function domOrigQty(p){
+  if(!p || !p.splitAuto || !p.ecountPoSlip) return 0;
+  const k = String(p.itemCode||'').trim();
+  return domesticPos.filter(x => x.splitAuto && x.ecountPoSlip === p.ecountPoSlip && String(x.itemCode||'').trim() === k)
+    .reduce((t, x) => t + (parseFloat(x.qty) || 0), 0);
 }
 function erpPoBadge(p){
   if(!p || !p.ecountPoSlip) return '';
