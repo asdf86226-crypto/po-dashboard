@@ -1537,8 +1537,6 @@ function docLinksHtml(p){
 }
 // 입고 후 지급으로 체크된 건은 아직 실제로 지급된 게 아니므로, "지급완료"가 아니라 "입고후지급예정"으로 표시
 function stageLabelText(po, stageIdx, isDom){
-  // 이카운트에 일부만 구매입력된 건 — 단계는 그대로 두고 이름만 '일부입고'로
-  if(!po.warehouseDate && parseFloat(po.recvQty) > 0) return '일부입고';
   if(!isDom){
     if(stageIdx===2 && po.depositDeferred && !po.depositDate) return '입고후지급예정(선금)';
     if(stageIdx===4 && po.balanceDeferred && !po.balanceDate) return '입고후지급예정(잔금)';
@@ -5742,7 +5740,7 @@ function erpBadge(p){
  *   · 다 들어왔으면 입고일(공장입고일) = 마지막 구매입력 일자 → 상태가 공장입고(국내는 입고완료)로 바뀐다
  *   · 일부만 들어왔으면 '입고 300/500' 으로 표시만 하고 입고일은 비워 둔다
  * 이미 직접 넣은 입고일은 건드리지 않는다. 해외 발주서는 플로우텍, 국내는 태성정밀 구매현황에서 찾는다. */
-const RECV_KEY = 'po_dash:recvSig3';
+const RECV_KEY = 'po_dash:recvSig4';
 let recvBusy = false;
 function slipKey(v){
   const m = String(v||'').match(/(\d{4})\D?(\d{1,2})\D?(\d{1,2})\s*-\s*(\d+)/);
@@ -5785,7 +5783,7 @@ async function readPurchaseSlips(company){
 async function autoReceiveSync(loud){
   if(VIEWER || recvBusy || !window.MmsSp) return;
   const targets = [].concat(pos.map(p => ({p, dom:false})), domesticPos.map(p => ({p, dom:true})))
-    .filter(t => t.p.ecountPoSlip && (!t.p.warehouseDate || (t.p.ecountPoClosed && (!t.p.qcDate || !t.p.erpDate))));
+    .filter(t => t.p.ecountPoSlip && (!t.p.warehouseDate || t.p.recvPartial || (t.p.ecountPoClosed && (!t.p.qcDate || !t.p.erpDate))));
   if(!targets.length) return;
   recvBusy = true;
   try{
@@ -5816,12 +5814,23 @@ async function autoReceiveSync(loud){
         return;
       }
       const got = lines.reduce((s, x) => s + x.q, 0), want = parseFloat(p.qty) || 0;
-      const lastDate = lines.map(x => x.d).filter(Boolean).sort().pop() || '';
+      const dates = lines.map(x => x.d).filter(Boolean).sort();
+      const firstDate = dates[0] || '', lastDate = dates[dates.length-1] || '';
       const prevQty = p.recvQty;
       p.recvQty = got; p.recvDate = lastDate;
       if(((want > 0 && got >= want) || p.ecountPoClosed) && (lastDate || closedDate)){
-        if(fillAfterReceive(p, p.warehouseDate || lastDate || closedDate, dom)) full++;
-      }else if(prevQty !== got) part++;
+        // 다 들어왔거나 종결: 입고일은 처음 들어온 날, 검수·ERP입력일은 마지막 구매입력일
+        if(!p.warehouseDate && firstDate){ p.warehouseDate = firstDate; p.recvAuto = true; }
+        const wasPartial = !!p.recvPartial; delete p.recvPartial;
+        if(fillAfterReceive(p, lastDate || closedDate, dom) || wasPartial) full++;
+      }else if(got > 0 && firstDate){
+        // 일부만 들어옴: 처음 들어온 날을 입고일로 넣고, 남은 수량은 뱃지(입고 752/1,000)로 보여 준다
+        let ch = prevQty !== got;
+        if(!p.warehouseDate){ p.warehouseDate = firstDate; p.recvAuto = true; ch = true; }
+        if(dom && !p.balancePlannedDate && !p.balanceDate && (parseFloat(p.depositPct)||0) < 100){ p.balancePlannedDate = endOfNextMonth(p.warehouseDate); ch = true; }
+        if(p.recvAuto) p.recvPartial = true;
+        if(ch) part++;
+      }
     });
     try{ localStorage.setItem(RECV_KEY, sig); }catch(e){}
     if(full || part){
@@ -5835,8 +5844,8 @@ async function autoReceiveSync(loud){
 function erpPoBadge(p){
   if(!p || !p.ecountPoSlip) return '';
   // 일부만 입고(구매입력) — 입고일은 비워 두고 받은 수량만 표시
-  if(!p.warehouseDate && p.recvQty > 0)
-    return '<span class="item-badge" style="background:#b45309;" title="이카운트 구매입력 기준 · 마지막 입고 '+(p.recvDate||'')+'">입고 '+Number(p.recvQty).toLocaleString()+'/'+Number(parseFloat(p.qty)||0).toLocaleString()+'</span>';
+  if((!p.warehouseDate || p.recvPartial) && p.recvQty > 0)
+    return '<span class="item-badge" style="background:#b45309;" title="이카운트 구매입력 기준 · 처음 입고 '+(p.warehouseDate||'')+' · 마지막 입고 '+(p.recvDate||'')+' · 나머지가 들어오거나 발주서를 종결하면 입고 ✓">입고 '+Number(p.recvQty).toLocaleString()+'/'+Number(parseFloat(p.qty)||0).toLocaleString()+'</span>';
   // 발주보다 많이(또는 적게) 받고 끝난 건은 받은 수량을 같이 — 예: 입고 ✓ 510/500
   const want = parseFloat(p.qty) || 0, got = parseFloat(p.recvQty) || 0;
   const qn = (got > 0 && want > 0 && got !== want) ? ' ' + got.toLocaleString() + '/' + want.toLocaleString() : '';
