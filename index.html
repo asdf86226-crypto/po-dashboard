@@ -5740,7 +5740,7 @@ function erpBadge(p){
  *   · 다 들어왔으면 입고일(공장입고일) = 마지막 구매입력 일자 → 상태가 공장입고(국내는 입고완료)로 바뀐다
  *   · 일부만 들어왔으면 '입고 300/500' 으로 표시만 하고 입고일은 비워 둔다
  * 이미 직접 넣은 입고일은 건드리지 않는다. 해외 발주서는 플로우텍, 국내는 태성정밀 구매현황에서 찾는다. */
-const RECV_KEY = 'po_dash:recvSig4';
+const RECV_KEY = 'po_dash:recvSig5';
 let recvBusy = false;
 function slipKey(v){
   const m = String(v||'').match(/(\d{4})\D?(\d{1,2})\D?(\d{1,2})\s*-\s*(\d+)/);
@@ -5780,10 +5780,63 @@ async function readPurchaseSlips(company){
   }
   return map;
 }
+/* 국내발주 일부 입고 → 자동으로 건 나누기
+ * 이카운트에 발주 수량보다 적게 구매입력되면: 이 건은 받은 수량(입고완료)으로 줄이고, 남은 수량은 '잔량' 건으로 새로 만든다.
+ * 잔량 건은 나머지가 들어오면 그 날짜로 입고 처리되고(또 일부면 다시 나눔), 발주서가 종결되면 아무것도 안 들어온 잔량 건은 지운다.
+ * 직접 건 복사한 묶음(splitAuto 없음)은 건드리지 않는다. 돌려주는 값: 이 함수가 맡은 건 id 목록. */
+function domAutoSplit(maps, stats, useKey){
+  const handled = new Set(), groups = {};
+  domesticPos.forEach(x => { if(x.ecountPoSlip) (groups[useKey(x)] = groups[useKey(x)] || []).push(x); });
+  Object.values(groups).forEach(g => {
+    if(g.length > 1 && !g.some(x => x.splitAuto)) return;        // 직접 나눈 건은 예전 방식(종결 때만)
+    // 예전 방식(첫 입고일만 넣고 recvPartial 표시)으로 처리된 건은 되돌려서 다시 나눈다
+    g.forEach(x => { if(x.recvPartial){ if(x.recvAuto) delete x.warehouseDate; delete x.recvPartial; } });
+    const pend = g.filter(x => !x.warehouseDate);
+    if(pend.length !== 1) return;                                  // 다 들어왔거나(대기 건 없음) 알 수 없는 모양
+    g.forEach(x => handled.add(x.id));
+    const p = pend[0];
+    const co = (p.ecountPoCompany || 'taesung') === 'taesung' ? '태성정밀' : '플로우텍';
+    const lines = ((maps[co] || {})[slipKey(p.ecountPoSlip)] || [])
+      .filter(x => x.d && (!p.itemCode || !x.c || x.c === String(p.itemCode).trim()))
+      .sort((a, b) => a.d.localeCompare(b.d));
+    const got = lines.reduce((t, x) => t + x.q, 0);
+    const recvd = g.filter(x => x.warehouseDate).reduce((t, x) => t + (parseFloat(x.qty) || 0), 0);
+    const newQ = got - recvd, want = parseFloat(p.qty) || 0;
+    if(newQ <= 0){
+      if(p.ecountPoClosed){
+        if(p.splitAuto && p.splitFrom){                            // 종결 — 안 들어온 잔량 건은 지운다
+          domesticPos.splice(domesticPos.indexOf(p), 1); stats.drop++;
+        }else if(fillAfterReceive(p, isoOfCell(p.ecountPoClosedAt) || isoDate(new Date()), true)) stats.full++;
+      }
+      return;
+    }
+    let cum = 0, first = '';
+    for(const x of lines){ cum += x.q; if(cum > recvd){ first = x.d; break; } }
+    const last = lines.length ? lines[lines.length - 1].d : first;
+    if(newQ >= want || p.ecountPoClosed){                          // 남은 수량이 다 들어옴(또는 종결)
+      p.warehouseDate = first; p.recvAuto = true; p.recvQty = newQ; p.recvDate = last;
+      fillAfterReceive(p, last, true); stats.full++;
+      return;
+    }
+    // 일부만 들어옴 → 받은 수량 건 + 잔량 건으로 나눈다 (금액은 단가 기준으로 나눔)
+    const unit = parseFloat(p.unitPrice) || ((parseFloat(p.poAmount) || 0) / (want || 1));
+    const rest = Object.assign({}, p, { id: 'dom_' + Date.now() + '_' + Math.random().toString(36).slice(2,6),
+      qty: String(want - newQ), poAmount: String(Math.round(unit * (want - newQ))), splitAuto: true, splitFrom: p.id });
+    ['warehouseDate','qcDate','erpDate','recvQty','recvDate','recvAuto','recvPartial','balancePlannedDate','balanceDate',
+     'actualQty','actualAmount','note','changeLog','warehouseShared','balanceShared'].forEach(f => delete rest[f]);
+    p.qty = String(newQ); p.poAmount = String(Math.round(unit * newQ)); p.splitAuto = true;
+    p.warehouseDate = first; p.recvAuto = true; p.recvQty = newQ; p.recvDate = last;
+    fillAfterReceive(p, first, true);
+    domesticPos.splice(domesticPos.indexOf(p) + 1, 0, rest);
+    handled.add(rest.id); stats.split++;
+  });
+  return handled;
+}
 async function autoReceiveSync(loud){
   if(VIEWER || recvBusy || !window.MmsSp) return;
   const targets = [].concat(pos.map(p => ({p, dom:false})), domesticPos.map(p => ({p, dom:true})))
-    .filter(t => t.p.ecountPoSlip && (!t.p.warehouseDate || t.p.recvPartial || (t.p.ecountPoClosed && (!t.p.qcDate || !t.p.erpDate))));
+.filter(t => t.p.ecountPoSlip && (!t.p.warehouseDate || t.p.recvPartial || (t.p.ecountPoClosed && (!t.p.qcDate || !t.p.erpDate))));
+  // (국내 잔량 건은 입고일이 없어서 위 조건에 늘 들어간다)
   if(!targets.length) return;
   recvBusy = true;
   try{
@@ -5797,13 +5850,17 @@ async function autoReceiveSync(loud){
     const maps = {};
     for(const co of need) if(metas[co]) maps[co] = await readPurchaseSlips(co);
     let full = 0, part = 0;
+    const stats = {full:0, split:0, drop:0};
     // 분할입고(건 복사)로 같은 발주서를 여러 건이 나눠 쓰면, 구매현황 수량을 어느 건 것인지 나눌 수 없다
     // → 그런 건은 수량으로 판단하지 않고 '발주서 종결'일 때만 채운다
     const slipUse = {};
     // 한 발주서에 여러 품목이 함께 들어가는 경우가 많으므로 '같은 발주서 + 같은 품목'일 때만 분할입고로 본다
     const useKey = x => x.ecountPoSlip + '|' + String(x.itemCode||'').trim();
     [].concat(pos, domesticPos).forEach(x => { if(x.ecountPoSlip) slipUse[useKey(x)] = (slipUse[useKey(x)]||0) + 1; });
+    const domHandled = domAutoSplit(maps, stats, useKey);           // 국내: 일부 입고면 건을 자동으로 나눈다
+    full += stats.full;
     targets.forEach(({p, dom}) => {
+      if(dom && domHandled.has(p.id)) return;
       const co = (p.ecountPoCompany || (dom ? 'taesung' : 'flowtech')) === 'taesung' ? '태성정밀' : '플로우텍';
       const shared = slipUse[useKey(p)] > 1;
       const lines = shared ? [] : ((maps[co] || {})[slipKey(p.ecountPoSlip)] || []).filter(x => !p.itemCode || !x.c || x.c === String(p.itemCode).trim());
@@ -5833,9 +5890,10 @@ async function autoReceiveSync(loud){
       }
     });
     try{ localStorage.setItem(RECV_KEY, sig); }catch(e){}
-    if(full || part){
+    if(full || part || stats.split || stats.drop){
       await savePos(); await saveDomesticPos(); render();
-      toast('📦 이카운트 구매입력 반영 — 입고 완료 ' + full + '건' + (part ? ' · 일부 입고 ' + part + '건' : '') + ' (구매현황 기준)', 7000);
+      toast('📦 이카운트 구매입력 반영 — 입고 완료 ' + full + '건' + (part ? ' · 일부 입고 ' + part + '건' : '')
+        + (stats.split ? ' · 일부 입고로 잔량 건 ' + stats.split + '개 생성' : '') + (stats.drop ? ' · 종결로 잔량 건 ' + stats.drop + '개 정리' : '') + ' (구매현황 기준)', 8000);
     }else if(loud) console.log('[입고 자동 반영] 새로 들어온 구매입력 없음');
   }catch(e){
     console.warn('[입고 자동 반영] 실패:', e);
@@ -5843,6 +5901,9 @@ async function autoReceiveSync(loud){
 }
 function erpPoBadge(p){
   if(!p || !p.ecountPoSlip) return '';
+  // 자동으로 나눠진 잔량 건 — 아직 안 들어온 수량
+  if(p.splitFrom && !p.warehouseDate)
+    return '<span class="item-badge" style="background:#64748b;" title="일부 입고 후 남은 수량 — 들어오면 자동으로 입고 처리, 발주서를 종결하면 자동으로 지워집니다 · 전표#'+p.ecountPoSlip+'">잔량 '+Number(parseFloat(p.qty)||0).toLocaleString()+'</span>';
   // 일부만 입고(구매입력) — 입고일은 비워 두고 받은 수량만 표시
   if((!p.warehouseDate || p.recvPartial) && p.recvQty > 0)
     return '<span class="item-badge" style="background:#b45309;" title="이카운트 구매입력 기준 · 처음 입고 '+(p.warehouseDate||'')+' · 마지막 입고 '+(p.recvDate||'')+' · 나머지가 들어오거나 발주서를 종결하면 입고 ✓">입고 '+Number(p.recvQty).toLocaleString()+'/'+Number(parseFloat(p.qty)||0).toLocaleString()+'</span>';
