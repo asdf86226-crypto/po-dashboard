@@ -1537,6 +1537,8 @@ function docLinksHtml(p){
 }
 // 입고 후 지급으로 체크된 건은 아직 실제로 지급된 게 아니므로, "지급완료"가 아니라 "입고후지급예정"으로 표시
 function stageLabelText(po, stageIdx, isDom){
+  // 이카운트에 일부만 구매입력된 건 — 단계는 그대로 두고 이름만 '일부입고'로
+  if(!po.warehouseDate && parseFloat(po.recvQty) > 0) return '일부입고';
   if(!isDom){
     if(stageIdx===2 && po.depositDeferred && !po.depositDate) return '입고후지급예정(선금)';
     if(stageIdx===4 && po.balanceDeferred && !po.balanceDate) return '입고후지급예정(잔금)';
