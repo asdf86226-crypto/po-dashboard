@@ -5836,6 +5836,8 @@ function erpPoBadge(p){
   if(!p.warehouseDate && p.recvQty > 0)
     return '<span class="item-badge" style="background:#b45309;" title="이카운트 구매입력 기준 · 마지막 입고 '+(p.recvDate||'')+'">입고 '+Number(p.recvQty).toLocaleString()+'/'+Number(parseFloat(p.qty)||0).toLocaleString()+'</span>';
   if(p.ecountPoClosed) return '<span class="item-badge" style="background:#16a34a;" title="ECOUNT 발주서 종결 — 구매(입고)입력 완료 · 전표#'+p.ecountPoSlip+'">입고 ✓</span>';
+  // 구매현황에서 입고(구매입력)가 확인돼 입고일이 채워진 건도 '입고 ✓' — 발주서 종결 확인(📥)을 아직 안 했어도
+  if(p.warehouseDate) return '<span class="item-badge" style="background:#16a34a;" title="입고 '+p.warehouseDate+(p.recvAuto?' · 이카운트 구매입력 기준':'')+' · 전표#'+p.ecountPoSlip+'">입고 ✓</span>';
   return '<span class="item-badge" style="background:#0d9488;" title="ECOUNT 발주서 전송완료 · 전표#'+p.ecountPoSlip+(p.ecountPoAt?' · '+p.ecountPoAt:'')+'">ERP ✓</span>';
 }
 
