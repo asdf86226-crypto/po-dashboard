@@ -6057,26 +6057,28 @@ function buildDraft(items, sup, opt){
     tdL:'border:1px solid #999; padding:4px 8px; text-align:left color:#222222; background:#FFFFFF; font-family:맑은 고딕, sans-serif; font-size:9pt;',
     tdR:'border:1px solid #999; padding:4px 8px; text-align:right color:#222222; background:#FFFFFF; font-family:맑은 고딕, sans-serif; font-size:9pt;',
   };
-  const sec = (no, head, lines) => '<p style="'+S.h+'">'+no+'. '+esc(head)+'</p>' + lines.map((l, i) => '<p style="'+S.i+'">'+ko[i]+'. '+esc(l)+'</p>').join('');
-  const tbl = '<table style="border-collapse:collapse; width:auto; min-width:0; margin:6px 0 0 14px;">'
+  // 본문은 항상 스페이스 12칸 들여서 시작 (항목은 2칸 더) — 붙여넣어도 유지되게 &nbsp; 로 넣는다
+  const IND = '&nbsp;'.repeat(12), IND2 = '&nbsp;'.repeat(14);
+  const sec = (no, head, lines) => '<p style="'+S.h+'">'+IND+no+'. '+esc(head)+'</p>' + lines.map((l, i) => '<p style="'+S.p+'">'+IND2+ko[i]+'. '+esc(l)+'</p>').join('');
+  const tbl = '<table style="border-collapse:collapse; width:auto; min-width:0; margin:6px 0 0 56px;">'
     + '<tr><th style="'+S.th+'">번호</th><th style="'+S.th+'">이미지</th><th style="'+S.th+'">품번</th><th style="'+S.th+'">카테고리</th><th style="'+S.th+'">발주량</th><th style="'+S.th+'">단가</th><th style="'+S.th+'">금액</th></tr>'
     + rows.map((r, i) => { const q = parseFloat(r.qty)||0, a = parseFloat(r.amount)||0;
         return '<tr><td style="'+S.td+'">'+(i+1)+'</td><td style="'+S.td+'">&nbsp;</td><td style="'+S.td+'">'+esc(r.itemCode)+'</td><td style="'+S.tdL+'">'+esc(r.itemName)+'</td><td style="'+S.tdR+'">'+n2(q)+'</td><td style="'+S.tdR+'">'+n2(q ? a/q : 0)+'</td><td style="'+S.tdR+'">'+n2(a)+'</td></tr>'; }).join('')
     + '<tr><td colspan="4" style="'+S.th+'">합계</td><td style="'+S.tdR+' font-weight:bold;">'+n2(qtyT)+'</td><td style="'+S.td+'"></td><td style="'+S.tdR+' font-weight:bold;">'+n2(amtT)+'</td></tr>'
-    + '</table><p style="'+S.i+' color:#666;">(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
+    + '</table><p style="'+S.p+' color:#666;">'+IND2+'(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
   const attach = opt.attach.filter(Boolean);
   const html = '<div>'
-    + '<p style="'+S.p+'">표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
+    + '<p style="'+S.p+'">'+IND+'표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
     + '<p style="'+S.h+' text-align:center;">- 아 래 -</p>'
     + sec(1, '목적', [purpose1, P[1]])
     + sec(2, '발주 현황', ['매입처 : ' + sup, '담당자 : ' + (opt.contact || '[담당자]'),
         '품목 : ' + (rows.length === 1 ? first.itemCode : first.itemCode + ' 외 ' + (rows.length-1) + '건'),
         '발주수량 : ' + n2(qtyT) + 'EA', '발주금액 : ' + amtLine])
-    + '<p style="'+S.h+'">3. 상세 품목 및 금액</p>' + tbl
+    + '<p style="'+S.h+'">'+IND+'3. 상세 품목 및 금액</p>' + tbl
     + sec(4, '현재 재고 및 사용량', stockLines)
     + sec(5, '지급조건 및 결제 요청일', [opt.terms || '[지급조건]'])
     + sec(6, '입고일정', [opt.eta || '[입고 예정일]'])
-    + '<p style="'+S.h+'">첨부 : ' + attach.map((a, i) => (i ? '<br>　　　 ' : '') + (i+1) + '. ' + esc(a) + ' ' + '-'.repeat(40) + ' 1부' + (i === attach.length-1 ? ' 끝.' : '')).join('') + '</p>'
+    + '<p style="'+S.h+'">'+IND+'첨부 : ' + attach.map((a, i) => (i ? '<br>'+IND+'　　　 ' : '') + (i+1) + '. ' + esc(a) + ' ' + '-'.repeat(40) + ' 1부' + (i === attach.length-1 ? ' 끝.' : '')).join('') + '</p>'
     + '</div>';
   const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr)>/g, '\n').replace(/<\/t[dh]>/g, '\t').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
