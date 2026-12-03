@@ -6067,7 +6067,8 @@ function buildDraft(items, sup, opt){
     + '<tr><td colspan="3" style="'+S.th+'">합계</td><td style="'+S.tdR+' font-weight:bold;">'+n2(qtyT)+'</td><td style="'+S.td+'"></td><td style="'+S.tdR+' font-weight:bold;">'+n2(amtT)+'</td></tr>'
     + '</table><p style="'+S.p+' color:#666;">'+IND2+'(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
   const attach = opt.attach.filter(Boolean);
-  const html = '<div>'
+  // 바깥을 <div>로 감싸면 GoWorks 편집기가 상자(박스)로 붙여 넣어서, 문단(<p>)과 표만 바로 이어 붙인다
+  const html = ''
     + '<p style="'+S.p+'">'+IND+'표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
     + '<p style="'+S.h+' text-align:center;">- 아 래 -</p>'
     + sec(1, '목적', [purpose1, P[1]])
@@ -6085,7 +6086,7 @@ function buildDraft(items, sup, opt){
         + '<td style="border:none; padding:1px 6px; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">' + (i+1) + '. ' + esc(a) + '</td>'
         + '<td style="border:none; width:300px; min-width:300px; padding:0 2px; vertical-align:middle; background:transparent;"><div style="border-top:1px dashed #555555; height:0; line-height:0; font-size:0; width:300px; margin:0;"></div></td>'   // 점선은 글자 높이 가운데
         + '<td style="border:none; padding:1px 0 1px 6px; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">1부' + (i === attach.length-1 ? '&nbsp; 끝.' : '') + '</td></tr>').join('') + '</table>'
-    + '</div>';
+    + '';
   const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr)>/g, '\n').replace(/<\/t[dh]>/g, '\t').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
   return {title, html, text, rows, dates, supRec};
@@ -6111,6 +6112,7 @@ function openDraftPanel(items){
     </div>
     <div style="display:flex; gap:8px; margin:12px 0;">
       <button class="btn brass" id="dfCopy">📋 본문 복사</button>
+      <button class="btn ghost" id="dfCopyText" title="서식 없이 글자만 복사 (표는 칸이 탭으로 나뉨)">글자만 복사</button>
       <button class="btn ghost" id="dfCopyTitle">제목 복사</button>
       <span id="dfMsg" style="align-self:center; font-size:12px; color:#0f766e;"></span>
     </div>
@@ -6163,6 +6165,9 @@ function openDraftPanel(items){
   $d('dfCopy').onclick = async () => {
     const html = $d('dfPrev').innerHTML, text = $d('dfPrev').innerText;
     $d('dfMsg').textContent = (await copyRich(html, text)) ? '✅ 본문을 복사했습니다 — GoWorks 본문에 Ctrl+V' : '복사하지 못했습니다. 미리보기를 드래그해서 복사해 주세요.';
+  };
+  $d('dfCopyText').onclick = async () => {
+    try{ await navigator.clipboard.writeText($d('dfPrev').innerText); $d('dfMsg').textContent = '✅ 글자만 복사했습니다 — GoWorks 본문에 Ctrl+V'; }catch(e){ $d('dfMsg').textContent = '미리보기를 드래그해서 복사해 주세요.'; }
   };
   $d('dfCopyTitle').onclick = async () => {
     try{ await navigator.clipboard.writeText($d('dfTitle').value); $d('dfMsg').textContent = '✅ 제목을 복사했습니다'; }catch(e){ $d('dfMsg').textContent = '제목 칸을 드래그해서 복사해 주세요.'; }
