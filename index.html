@@ -6075,7 +6075,8 @@ function buildDraft(items, sup, opt){
         '품목 : ' + (rows.length === 1 ? first.itemCode : first.itemCode + ' 외 ' + (rows.length-1) + '건'),
         '발주수량 : ' + n2(qtyT) + 'EA', '발주금액 : ' + amtLine])
     + '<p style="'+S.h+'">'+IND+'3. 상세 품목 및 금액</p>' + tbl
-    + sec(4, '현재 재고 및 사용량', stockLines)
+    + sec(4, '현재 재고 및 판매량', stockLines.concat(rows.filter(r => String(r.note||'').trim())
+        .map(r => (rows.length > 1 ? r.itemCode + ' : ' : '') + String(r.note).trim().replace(/\s*\n\s*/g, ' '))))   // 결재 목록 '비고' 내용
     + sec(5, '지급조건 및 결제 요청일', [opt.terms || '[지급조건]'])
     + sec(6, '입고일정', [opt.eta || '[입고 예정일]'])
     + '<p style="'+S.h+'">'+IND+'첨부 : ' + attach.map((a, i) => (i ? '<br>'+IND+'　　　 ' : '') + (i+1) + '. ' + esc(a) + ' ' + '-'.repeat(40) + ' 1부' + (i === attach.length-1 ? ' 끝.' : '')).join('') + '</p>'
