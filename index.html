@@ -6061,10 +6061,10 @@ function buildDraft(items, sup, opt){
   const IND = '&nbsp;'.repeat(12), IND2 = '&nbsp;'.repeat(14);
   const sec = (no, head, lines) => '<p style="'+S.h+'">'+IND+no+'. '+esc(head)+'</p>' + lines.map((l, i) => '<p style="'+S.p+'">'+IND2+ko[i]+'. '+esc(l)+'</p>').join('');
   const tbl = '<table style="border-collapse:collapse; width:auto; min-width:0; margin:6px 0 0 56px;">'
-    + '<tr><th style="'+S.th+'">번호</th><th style="'+S.th+'">이미지</th><th style="'+S.th+'">품번</th><th style="'+S.th+'">카테고리</th><th style="'+S.th+'">발주량</th><th style="'+S.th+'">단가</th><th style="'+S.th+'">금액</th></tr>'
+    + '<tr><th style="'+S.th+'">번호</th><th style="'+S.th+'">품번</th><th style="'+S.th+'">카테고리</th><th style="'+S.th+'">발주량</th><th style="'+S.th+'">단가</th><th style="'+S.th+'">금액</th></tr>'
     + rows.map((r, i) => { const q = parseFloat(r.qty)||0, a = parseFloat(r.amount)||0;
-        return '<tr><td style="'+S.td+'">'+(i+1)+'</td><td style="'+S.td+'">&nbsp;</td><td style="'+S.td+'">'+esc(r.itemCode)+'</td><td style="'+S.tdL+'">'+esc(r.itemName)+'</td><td style="'+S.tdR+'">'+n2(q)+'</td><td style="'+S.tdR+'">'+n2(q ? a/q : 0)+'</td><td style="'+S.tdR+'">'+n2(a)+'</td></tr>'; }).join('')
-    + '<tr><td colspan="4" style="'+S.th+'">합계</td><td style="'+S.tdR+' font-weight:bold;">'+n2(qtyT)+'</td><td style="'+S.td+'"></td><td style="'+S.tdR+' font-weight:bold;">'+n2(amtT)+'</td></tr>'
+        return '<tr><td style="'+S.td+'">'+(i+1)+'</td><td style="'+S.td+'">'+esc(r.itemCode)+'</td><td style="'+S.tdL+'">'+esc(r.itemName)+'</td><td style="'+S.tdR+'">'+n2(q)+'</td><td style="'+S.tdR+'">'+n2(q ? a/q : 0)+'</td><td style="'+S.tdR+'">'+n2(a)+'</td></tr>'; }).join('')
+    + '<tr><td colspan="3" style="'+S.th+'">합계</td><td style="'+S.tdR+' font-weight:bold;">'+n2(qtyT)+'</td><td style="'+S.td+'"></td><td style="'+S.tdR+' font-weight:bold;">'+n2(amtT)+'</td></tr>'
     + '</table><p style="'+S.p+' color:#666;">'+IND2+'(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
   const attach = opt.attach.filter(Boolean);
   const html = '<div>'
@@ -6114,7 +6114,7 @@ function openDraftPanel(items){
       <button class="btn ghost" id="dfCopyTitle">제목 복사</button>
       <span id="dfMsg" style="align-self:center; font-size:12px; color:#0f766e;"></span>
     </div>
-    <div style="font-size:11.5px; color:#64748b; margin-bottom:6px;">미리보기 — GoWorks 새 기안에서 제목 칸에 제목을, 본문 칸에 <b>Ctrl+V</b> 하고 내용 확인 후 상신하세요. 이미지 칸은 비워 두었으니 필요하면 붙여 넣으세요. 여기서 직접 고쳐도 복사에 반영됩니다.</div>
+    <div style="font-size:11.5px; color:#64748b; margin-bottom:6px;">미리보기 — GoWorks 새 기안에서 제목 칸에 제목을, 본문 칸에 <b>Ctrl+V</b> 하고 내용 확인 후 상신하세요. 여기서 직접 고쳐도 복사에 반영됩니다.</div>
     <div id="dfPrev" contenteditable="true" style="border:1px solid #cbd5e1; border-radius:8px; padding:16px 18px; max-height:55vh; overflow:auto;"></div>
   </div>`;
   document.body.appendChild(ov);
