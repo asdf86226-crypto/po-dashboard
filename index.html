@@ -6081,9 +6081,9 @@ function buildDraft(items, sup, opt){
     + sec(6, '입고일정', [opt.eta || '[입고 예정일]'])
     // 첨부: 줄마다 이름 길이가 달라도 '1부'가 같은 자리에 오도록 테두리 없는 표로 (가운데는 점선)
     + '<table style="border-collapse:collapse; width:auto; min-width:0; margin:14px 0 0 0;">' + attach.map((a, i) =>
-        '<tr><td style="border:none; padding:1px 0; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">' + IND + (i ? '' : '첨부 :') + '</td>'
+        '<tr style="vertical-align:middle;"><td style="border:none; padding:1px 0; vertical-align:middle; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">' + IND + (i ? '' : '첨부 :') + '</td>'
         + '<td style="border:none; padding:1px 6px; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">' + (i+1) + '. ' + esc(a) + '</td>'
-        + '<td style="border:none; border-bottom:1px dashed #555555; width:300px; min-width:300px; padding:0; background:transparent;">&nbsp;</td>'
+        + '<td style="border:none; width:300px; min-width:300px; padding:0 2px; vertical-align:middle; background:transparent;"><div style="border-top:1px dashed #555555; height:0; line-height:0; font-size:0; width:300px; margin:0;"></div></td>'   // 점선은 글자 높이 가운데
         + '<td style="border:none; padding:1px 0 1px 6px; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">1부' + (i === attach.length-1 ? '&nbsp; 끝.' : '') + '</td></tr>').join('') + '</table>'
     + '</div>';
   const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr)>/g, '\n').replace(/<\/t[dh]>/g, '\t').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
