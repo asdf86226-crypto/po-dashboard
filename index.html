@@ -6068,7 +6068,7 @@ function buildDraft(items, sup, opt){
     + '</table><p style="'+S.p+' color:#666;">'+IND2+'(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
   const attach = opt.attach.filter(Boolean);
   // 바깥을 <div>로 감싸면 GoWorks 편집기가 상자(박스)로 붙여 넣어서, 문단(<p>)과 표만 바로 이어 붙인다
-  const html = ''
+  let html = ''
     + '<p style="'+S.p+'">'+IND+'표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
     + '<p style="'+S.h+' text-align:center;">- 아 래 -</p>'
     + sec(1, '목적', [purpose1, P[1]])
@@ -6087,6 +6087,9 @@ function buildDraft(items, sup, opt){
         + '<td style="border:none; width:300px; min-width:300px; padding:0 2px; vertical-align:middle; background:transparent;"><div style="border-top:1px dashed #555555; height:0; line-height:0; font-size:0; width:300px; margin:0;"></div></td>'   // 점선은 글자 높이 가운데
         + '<td style="border:none; padding:1px 0 1px 6px; font-family:맑은 고딕, sans-serif; font-size:10pt; white-space:nowrap; color:#222222; background:transparent;">1부' + (i === attach.length-1 ? '&nbsp; 끝.' : '') + '</td></tr>').join('') + '</table>'
     + '';
+  // 글자 크기: 본문 기본 10pt · 표 9pt 를 고른 크기로 (표는 본문보다 1pt 작게)
+  const fs = parseFloat(opt.size) || 10;
+  html = html.replace(/font-size:10pt/g, 'font-size:' + fs + 'pt').replace(/font-size:9pt/g, 'font-size:' + Math.max(7, fs - 1) + 'pt');
   const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr)>/g, '\n').replace(/<\/t[dh]>/g, '\t').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
   return {title, html, text, rows, dates, supRec};
@@ -6102,6 +6105,7 @@ function openDraftPanel(items){
       <label>공급사 (기안 1건 = 공급사 1곳)<select id="dfSup" style="width:100%">${sups.map(s => `<option>${s.replace(/</g,'&lt;')}</option>`).join('')}</select></label>
       <label>목적<select id="dfPur" style="width:100%">${Object.keys(DRAFT_PURPOSE_LABEL).map(k => `<option value="${k}">${DRAFT_PURPOSE_LABEL[k]}</option>`).join('')}</select></label>
       <label>구분 (본문 첫 줄)<input id="dfKind" value="수전금구" style="width:100%"></label>
+      <label>글자 크기<select id="dfSize" style="width:100%">${[9,10,11,12,13,14].map(n => `<option value="${n}"${n===10?' selected':''}>${n}pt${n===10?' (기본)':''}</option>`).join('')}</select></label>
       <label>담당자<input id="dfContact" style="width:100%"></label>
       <label>인도조건<select id="dfInco" style="width:100%"><option>FOB</option><option>EXW</option><option value="">(없음)</option></select></label>
       <label>지급조건<input id="dfTerms" style="width:100%"></label>
@@ -6142,13 +6146,16 @@ function openDraftPanel(items){
   const render = () => {
     const d = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:$d('dfKind').value.trim() || '수전금구',
       contact:$d('dfContact').value.trim(), terms:[$d('dfInco').value, $d('dfTerms').value.trim()].filter(Boolean).join(', '), eta:$d('dfEta').value.trim(),
-      title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim()), pick:picked()});
+      title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim()), pick:picked(), size:$d('dfSize').value});
     $d('dfPrev').innerHTML = d.html; edited = false; $d('dfMsg').textContent = '';
   };
   $d('dfPrev').addEventListener('input', () => { edited = true; });
   $d('dfSup').onchange = () => { fillDefaults(); render(); };
   ['dfPur','dfKind','dfContact','dfTerms','dfEta','dfTitle','dfAttach'].forEach(id => $d(id).addEventListener('input', render));
   $d('dfInco').addEventListener('change', render);
+  // 글자 크기는 이 브라우저에 기억
+  try{ const v = localStorage.getItem('po_dash:draftSize'); if(v) $d('dfSize').value = v; }catch(e){}
+  $d('dfSize').addEventListener('change', () => { try{ localStorage.setItem('po_dash:draftSize', $d('dfSize').value); }catch(e){} render(); });
   $d('dfClose').onclick = () => ov.remove();
   ov.addEventListener('mousedown', e => { if(e.target === ov) ov.remove(); });
   const copyRich = async (html, text) => {
