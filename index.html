@@ -5996,6 +5996,162 @@ function poolToItems(pool){
   }));
 }
 
+
+/* =================== 기안문 (GoWorks 전자결재 붙여넣기용) ===================
+ * 결재 대기 건을 공급사별로 묶어 기안문을 만든다: 제목 · 목적 · 발주 현황 · 상세 품목 표 · 재고/사용량 · 지급조건 · 입고일정 · 첨부.
+ * '복사'를 누르면 서식(표 포함) 그대로 클립보드에 담기므로 GoWorks 새 기안 본문에 Ctrl+V 하고 상신하면 된다.
+ * 재고 · 월 사용량은 같은 주소의 구매요청 대시보드가 계산해 둔 ERP 자료(erp_dataset_v1)를 쓴다. */
+const DRAFT_PURPOSE = {
+  normal:  ['판매용 상품 적정재고 확보', '원활한 납품 대응 및 매출 확보'],
+  deliver: ['납품 물량 대응을 위한 상품 수급', '납기 준수를 통한 거래처 신뢰 유지'],
+  part:    ['생산(조립)용 부품 적기 수급', '생산 차질 방지 및 납기 준수'],
+  urgent:  ['재고 소진(결품 우려)에 따른 긴급 수급', '공급 차질 방지 및 매출 손실 최소화'],
+  safety:  ['리드타임을 고려한 안전재고 확보', '수급 안정화 및 결품 리스크 감소'],
+  newitem: ['신규 품목 초도 물량 확보', '판매 개시 및 시장 반응 확인'],
+};
+const DRAFT_PURPOSE_LABEL = {normal:'일반 상품 발주', deliver:'거래처 납품용', part:'생산·조립용 부품', urgent:'긴급 발주', safety:'안전재고 확보', newitem:'신규 품목'};
+function draftErpItem(code){
+  let erp = null; try{ erp = JSON.parse(localStorage.getItem('erp_dataset_v1') || 'null'); }catch(e){}
+  if(!erp || !erp.items || !code) return null;
+  if(erp.items[code]) return erp.items[code];
+  const k = String(code).trim().toUpperCase().replace(/\s+/g,'');
+  for(const c in erp.items) if(String(c).trim().toUpperCase().replace(/\s+/g,'') === k) return erp.items[c];
+  return null;
+}
+function draftRefOf(it){ return (it.source==='overseas' ? pos : domesticPos).find(p => p.id === it.refId) || {}; }
+function buildDraft(items, sup, opt){
+  const rows = items.filter(i => (i.supplier || '공급사 미지정').trim() === sup);
+  const esc = v => String(v==null?'':v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+  const n2 = v => (Number(v)||0).toLocaleString('en-US', {maximumFractionDigits:2});
+  const won = v => Math.round(Number(v)||0).toLocaleString();
+  const dom = rows.every(r => r.source === 'domestic');
+  const cur = dom ? 'KRW' : ((rows[0]||{}).currency || 'USD');
+  const unitLbl = cur === 'CNY' ? 'RMB' : cur;
+  const ko = ['가','나','다','라','마','바','사','아','자','차','카','타','파','하'];
+  const first = rows[0] || {};
+  const title = opt.title || (sup + ' ' + (rows.length === 1 ? (first.itemCode + ' ' + (first.itemName||'')) : ((first.itemName||first.itemCode) + ' 외 ' + (rows.length-1) + '건')) + ' 발주의 건');
+  let qtyT = 0, amtT = 0;
+  rows.forEach(r => { qtyT += parseFloat(r.qty)||0; amtT += parseFloat(r.amount)||0; });
+  const vat = dom ? Math.round(amtT * 0.1) : 0;
+  const amtLine = dom
+    ? 'KRW ' + won(amtT + vat) + ' (공급가 ' + won(amtT) + ' + 부가세 ' + won(vat) + ')'
+    : unitLbl + ' ' + n2(amtT) + ' (KRW 약 ' + won(toKrwCur(amtT, cur)) + ' 구매 제비용 제외)';
+  const P = DRAFT_PURPOSE[opt.purpose] || DRAFT_PURPOSE.normal;
+  const purpose1 = opt.purpose === 'urgent' && rows.length === 1 ? (first.itemCode + ' ' + (first.itemName||'') + ' 재고 부족에 따른 긴급 수급') : P[0];
+  const supRec = (suppliers || []).find(s => s.name === sup) || {};
+  const dates = rows.map(r => { const ref = draftRefOf(r); return ref.warehousePlanned || ref.etaPlanned || r.dueDate || ''; }).filter(Boolean).sort();
+  const stockLines = rows.map((r, i) => {
+    const e = draftErpItem(r.itemCode), ref = draftRefOf(r);
+    const st = e && e.s != null ? Math.max(0, +e.s||0) : (ref.stock != null && ref.stock !== '' ? Math.max(0, +ref.stock||0) : null);
+    const d = e ? (+e.d||0) : 0;
+    const cover = st != null && d > 0 ? ' · 약 ' + (Math.round(st / d * 10) / 10) + '개월분' : '';
+    return (rows.length > 1 ? (r.itemCode + ' : ') : '') + '현재 재고 ' + (st == null ? '[재고]' : st.toLocaleString()) + 'EA'
+      + ' / 월 사용량 약 ' + (d ? Math.round(d).toLocaleString() : '[사용량]') + 'EA (최근 12개월 기준)' + cover;
+  });
+  const S = {
+    p:'margin:0 0 4px 0; font-family:맑은 고딕, sans-serif; font-size:10pt;',
+    h:'margin:14px 0 4px 0; font-family:맑은 고딕, sans-serif; font-size:10pt;',
+    i:'margin:0 0 2px 14px; font-family:맑은 고딕, sans-serif; font-size:10pt;',
+    th:'border:1px solid #999; background:#EEEEEE; color:#222222; padding:4px 8px; font-weight:bold; text-align:center; font-family:맑은 고딕, sans-serif; font-size:9pt; text-transform:none; letter-spacing:0;',
+    td:'border:1px solid #999; padding:4px 8px; text-align:center color:#222222; background:#FFFFFF; font-family:맑은 고딕, sans-serif; font-size:9pt;',
+    tdL:'border:1px solid #999; padding:4px 8px; text-align:left color:#222222; background:#FFFFFF; font-family:맑은 고딕, sans-serif; font-size:9pt;',
+    tdR:'border:1px solid #999; padding:4px 8px; text-align:right color:#222222; background:#FFFFFF; font-family:맑은 고딕, sans-serif; font-size:9pt;',
+  };
+  const sec = (no, head, lines) => '<p style="'+S.h+'">'+no+'. '+esc(head)+'</p>' + lines.map((l, i) => '<p style="'+S.i+'">'+ko[i]+'. '+esc(l)+'</p>').join('');
+  const tbl = '<table style="border-collapse:collapse; width:auto; min-width:0; margin:6px 0 0 14px;">'
+    + '<tr><th style="'+S.th+'">번호</th><th style="'+S.th+'">이미지</th><th style="'+S.th+'">품번</th><th style="'+S.th+'">카테고리</th><th style="'+S.th+'">발주량</th><th style="'+S.th+'">단가</th><th style="'+S.th+'">금액</th></tr>'
+    + rows.map((r, i) => { const q = parseFloat(r.qty)||0, a = parseFloat(r.amount)||0;
+        return '<tr><td style="'+S.td+'">'+(i+1)+'</td><td style="'+S.td+'">&nbsp;</td><td style="'+S.td+'">'+esc(r.itemCode)+'</td><td style="'+S.tdL+'">'+esc(r.itemName)+'</td><td style="'+S.tdR+'">'+n2(q)+'</td><td style="'+S.tdR+'">'+n2(q ? a/q : 0)+'</td><td style="'+S.tdR+'">'+n2(a)+'</td></tr>'; }).join('')
+    + '<tr><td colspan="4" style="'+S.th+'">합계</td><td style="'+S.tdR+' font-weight:bold;">'+n2(qtyT)+'</td><td style="'+S.td+'"></td><td style="'+S.tdR+' font-weight:bold;">'+n2(amtT)+'</td></tr>'
+    + '</table><p style="'+S.i+' color:#666;">(단위 : '+unitLbl+(dom ? ', 부가세 별도' : '')+')</p>';
+  const attach = opt.attach.filter(Boolean);
+  const html = '<div>'
+    + '<p style="'+S.p+'">표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
+    + '<p style="'+S.h+' text-align:center;">- 아 래 -</p>'
+    + sec(1, '목적', [purpose1, P[1]])
+    + sec(2, '발주 현황', ['매입처 : ' + sup, '담당자 : ' + (opt.contact || '[담당자]'),
+        '품목 : ' + (rows.length === 1 ? first.itemCode : first.itemCode + ' 외 ' + (rows.length-1) + '건'),
+        '발주수량 : ' + n2(qtyT) + 'EA', '발주금액 : ' + amtLine])
+    + '<p style="'+S.h+'">3. 상세 품목 및 금액</p>' + tbl
+    + sec(4, '현재 재고 및 사용량', stockLines)
+    + sec(5, '지급조건 및 결제 요청일', [opt.terms || '[지급조건]'])
+    + sec(6, '입고일정', [opt.eta || '[입고 예정일]'])
+    + '<p style="'+S.h+'">첨부 : ' + attach.map((a, i) => (i ? '<br>　　　 ' : '') + (i+1) + '. ' + esc(a) + ' ' + '-'.repeat(40) + ' 1부' + (i === attach.length-1 ? ' 끝.' : '')).join('') + '</p>'
+    + '</div>';
+  const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr)>/g, '\n').replace(/<\/t[dh]>/g, '\t').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
+  return {title, html, text, rows, dates, supRec};
+}
+function openDraftPanel(items){
+  const sups = [...new Set(items.map(i => (i.supplier || '공급사 미지정').trim()))];
+  let ov = document.getElementById('draftOverlay'); if(ov) ov.remove();
+  ov = document.createElement('div'); ov.id = 'draftOverlay';
+  ov.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:9999; display:flex; justify-content:center; align-items:flex-start; overflow:auto; padding:30px 12px;';
+  ov.innerHTML = `<div style="background:#fff; border-radius:12px; width:min(980px,100%); padding:20px 22px; box-shadow:0 10px 40px rgba(0,0,0,.25);">
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;"><b style="font-size:16px; flex:1;">📋 기안문 만들기 — GoWorks 전자결재에 붙여넣기</b><button class="btn ghost" id="dfClose">닫기</button></div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px 14px; font-size:12.5px;">
+      <label>공급사 (기안 1건 = 공급사 1곳)<select id="dfSup" style="width:100%">${sups.map(s => `<option>${s.replace(/</g,'&lt;')}</option>`).join('')}</select></label>
+      <label>목적<select id="dfPur" style="width:100%">${Object.keys(DRAFT_PURPOSE_LABEL).map(k => `<option value="${k}">${DRAFT_PURPOSE_LABEL[k]}</option>`).join('')}</select></label>
+      <label>구분 (본문 첫 줄)<input id="dfKind" value="수전금구" style="width:100%"></label>
+      <label>담당자<input id="dfContact" style="width:100%"></label>
+      <label>지급조건<input id="dfTerms" style="width:100%"></label>
+      <label>입고일정<input id="dfEta" style="width:100%"></label>
+      <label style="grid-column:1/-1">제목<input id="dfTitle" style="width:100%"></label>
+      <label style="grid-column:1/-1">첨부 (줄마다 하나)<textarea id="dfAttach" rows="2" style="width:100%"></textarea></label>
+    </div>
+    <div style="display:flex; gap:8px; margin:12px 0;">
+      <button class="btn brass" id="dfCopy">📋 본문 복사</button>
+      <button class="btn ghost" id="dfCopyTitle">제목 복사</button>
+      <span id="dfMsg" style="align-self:center; font-size:12px; color:#0f766e;"></span>
+    </div>
+    <div style="font-size:11.5px; color:#64748b; margin-bottom:6px;">미리보기 — GoWorks 새 기안에서 제목 칸에 제목을, 본문 칸에 <b>Ctrl+V</b> 하고 내용 확인 후 상신하세요. 이미지 칸은 비워 두었으니 필요하면 붙여 넣으세요. 여기서 직접 고쳐도 복사에 반영됩니다.</div>
+    <div id="dfPrev" contenteditable="true" style="border:1px solid #cbd5e1; border-radius:8px; padding:16px 18px; max-height:55vh; overflow:auto;"></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const $d = id => document.getElementById(id);
+  let edited = false;
+  const fillDefaults = () => {
+    const sup = $d('dfSup').value, rec = (suppliers || []).find(s => s.name === sup) || {};
+    const rows = items.filter(i => (i.supplier || '공급사 미지정').trim() === sup);
+    const dom = rows.every(r => r.source === 'domestic');
+    $d('dfContact').value = rec.contact || '';
+    $d('dfTerms').value = [rec.payMethod, rec.payTerms].filter(Boolean).join(', ');
+    const d = buildDraft(items, sup, {purpose:$d('dfPur').value, kind:'', attach:[], title:''});
+    const ds = d.dates; $d('dfEta').value = ds.length ? (ds[0] === ds[ds.length-1] ? ds[0] : ds[0] + ' ~ ' + ds[ds.length-1]) : '';
+    $d('dfTitle').value = d.title;
+    $d('dfAttach').value = dom ? (sup + ' 견적서\n' + sup + ' 구매목록') : (sup + ' 인보이스(PI)\n' + sup + ' 구매목록');
+  };
+  const render = () => {
+    const d = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:$d('dfKind').value.trim() || '수전금구',
+      contact:$d('dfContact').value.trim(), terms:$d('dfTerms').value.trim(), eta:$d('dfEta').value.trim(),
+      title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim())});
+    $d('dfPrev').innerHTML = d.html; edited = false; $d('dfMsg').textContent = '';
+  };
+  $d('dfPrev').addEventListener('input', () => { edited = true; });
+  $d('dfSup').onchange = () => { fillDefaults(); render(); };
+  ['dfPur','dfKind','dfContact','dfTerms','dfEta','dfTitle','dfAttach'].forEach(id => $d(id).addEventListener('input', render));
+  $d('dfClose').onclick = () => ov.remove();
+  ov.addEventListener('mousedown', e => { if(e.target === ov) ov.remove(); });
+  const copyRich = async (html, text) => {
+    try{
+      await navigator.clipboard.write([new ClipboardItem({'text/html': new Blob([html], {type:'text/html'}), 'text/plain': new Blob([text], {type:'text/plain'})})]);
+      return true;
+    }catch(e){
+      // 예전 방식: 미리보기 영역을 선택해서 복사
+      const r = document.createRange(); r.selectNodeContents($d('dfPrev'));
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      const ok = document.execCommand('copy'); sel.removeAllRanges(); return ok;
+    }
+  };
+  $d('dfCopy').onclick = async () => {
+    const html = $d('dfPrev').innerHTML, text = $d('dfPrev').innerText;
+    $d('dfMsg').textContent = (await copyRich(html, text)) ? '✅ 본문을 복사했습니다 — GoWorks 본문에 Ctrl+V' : '복사하지 못했습니다. 미리보기를 드래그해서 복사해 주세요.';
+  };
+  $d('dfCopyTitle').onclick = async () => {
+    try{ await navigator.clipboard.writeText($d('dfTitle').value); $d('dfMsg').textContent = '✅ 제목을 복사했습니다'; }catch(e){ $d('dfMsg').textContent = '제목 칸을 드래그해서 복사해 주세요.'; }
+  };
+  fillDefaults(); render();
+}
 function renderApprList(){
   const el = document.getElementById('apprContent');
   const pool = getApprPendingPool();
@@ -6011,6 +6167,7 @@ function renderApprList(){
     const table = buildApprItemTable(items, {selectable:false});
     liveSection = `
       <div class="appr-actions no-print" style="justify-content:flex-end;">
+        <button class="btn ghost" id="apprDraftBtn" title="공급사별 기안문(목적·발주현황·상세품목·재고·지급조건·입고일정)을 만들어 복사합니다 — GoWorks 전자결재 본문에 붙여넣기">📋 기안문 복사 (GoWorks)</button>
         <button class="btn ghost" id="apprLiveXlsxBtn" title="구매상세목록을 발주양식 형식의 엑셀 파일로 저장합니다 (외부 연결 불필요)">⬇ 엑셀 다운로드 (기안용)</button>
         <button class="btn brass" id="apprLivePrintBtn">🖨 인쇄/PDF</button>
       </div>
@@ -6051,6 +6208,7 @@ function renderApprList(){
   if(items.length>0){
     document.getElementById('apprLivePrintBtn').addEventListener('click', ()=> window.print());
     document.getElementById('apprLiveXlsxBtn').addEventListener('click', ()=> exportApprovalXlsx(items));
+    document.getElementById('apprDraftBtn').addEventListener('click', ()=> openDraftPanel(items));
   }
   el.querySelectorAll('.appr-batch-table tr[data-id]').forEach(tr=>{
     tr.addEventListener('click', ()=>{
