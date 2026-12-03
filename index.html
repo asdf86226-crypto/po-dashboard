@@ -6160,18 +6160,33 @@ function exportApprovalXlsx(items){
     + '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;">'+tables+'</table>'
     + '</body></html>';
 
-  // BOM을 앞에 붙여 한글이 깨지지 않도록 한다.
-  const blob = new Blob(['﻿' + html], {type:'application/vnd.ms-excel;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  // 진짜 엑셀(.xlsx)로 저장 — 예전처럼 HTML을 .xls 이름으로 저장하면 엑셀이 '형식과 확장명이 다르다'고 경고한다
   const stamp = today.replace(/-/g,'');
-  a.href = url;
-  a.download = '구매상세목록_기안용_' + stamp + '.xls';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  toast('엑셀 파일을 내려받았습니다 (' + order.length + '개 공급사)');
+  loadScriptOnce('vendor/xlsx.min.js').then(()=>{
+    // 화면 밖에 표를 잠깐 그려서 그대로 엑셀 시트로 옮긴다
+    const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:-99999px;top:0';
+    box.innerHTML = '<table>' + tables + '</table>'; document.body.appendChild(box);
+    let ws;
+    try{ ws = XLSX.utils.table_to_sheet(box.querySelector('table')); } finally { box.remove(); }   // 숫자는 숫자로
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    // 열 너비: 각 열에서 가장 긴 글자 기준 (한글은 2칸으로)
+    const rng = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+    const cols = [];
+    for(let c = rng.s.c; c <= rng.e.c; c++){
+      let w = 6;
+      for(let r = rng.s.r; r <= rng.e.r; r++){
+        const cell = ws[XLSX.utils.encode_cell({r, c})]; if(!cell || cell.v == null) continue;
+        if(cell.t === 'n') cell.z = Number.isInteger(cell.v) ? '#,##0' : '#,##0.00';   // 천 단위 쉼표
+        const t = String(cell.v); let n = 0; for(const ch of t) n += /[\u3131-\uD79D]/.test(ch) ? 2 : 1;
+        if(n > w) w = n;
+      }
+      cols.push({wch: Math.min(60, w + 2)});
+    }
+    ws['!cols'] = cols;
+    const old = wb.SheetNames[0]; delete wb.Sheets[old]; wb.SheetNames[0] = '구매상세목록'; wb.Sheets['구매상세목록'] = ws;
+    XLSX.writeFile(wb, '구매상세목록_기안용_' + stamp + '.xlsx');
+    toast('엑셀 파일을 내려받았습니다 (' + order.length + '개 공급사)');
+  }).catch(e=>{ console.error(e); toast('엑셀 만들기 실패: ' + (e && e.message || e)); });
 }
 async function finalizeApprBatch(pool, items){
   if(!confirm(`선택한 ${items.length}건을 결재 기록으로 저장할까요? 저장 후에는 이 건들이 목록에서 빠지고, 체크 해제했던 건들은 그대로 남아있습니다.`)) return;
