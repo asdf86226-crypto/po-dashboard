@@ -6020,7 +6020,7 @@ function draftErpItem(code){
 }
 function draftRefOf(it){ return (it.source==='overseas' ? pos : domesticPos).find(p => p.id === it.refId) || {}; }
 function buildDraft(items, sup, opt){
-  const rows = items.filter(i => (i.supplier || '공급사 미지정').trim() === sup);
+  const rows = items.filter(i => (i.supplier || '공급사 미지정').trim() === sup && (!opt.pick || opt.pick.has(i.refId)));
   const esc = v => String(v==null?'':v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
   const n2 = v => (Number(v)||0).toLocaleString('en-US', {maximumFractionDigits:2});
   const won = v => Math.round(Number(v)||0).toLocaleString();
@@ -6096,6 +6096,7 @@ function openDraftPanel(items){
       <label>담당자<input id="dfContact" style="width:100%"></label>
       <label>지급조건<input id="dfTerms" style="width:100%"></label>
       <label>입고일정<input id="dfEta" style="width:100%"></label>
+      <div style="grid-column:1/-1">넣을 품목 (체크한 것만 기안에 들어갑니다)<div id="dfItems" style="display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:4px;"></div></div>
       <label style="grid-column:1/-1">제목<input id="dfTitle" style="width:100%"></label>
       <label style="grid-column:1/-1">첨부 (줄마다 하나)<textarea id="dfAttach" rows="2" style="width:100%"></textarea></label>
     </div>
@@ -6110,13 +6111,16 @@ function openDraftPanel(items){
   document.body.appendChild(ov);
   const $d = id => document.getElementById(id);
   let edited = false;
+  const picked = () => new Set([...document.querySelectorAll('#dfItems .dfPick')].filter(c => c.checked).map(c => c.value));
   const fillDefaults = () => {
     const sup = $d('dfSup').value, rec = (suppliers || []).find(s => s.name === sup) || {};
     const rows = items.filter(i => (i.supplier || '공급사 미지정').trim() === sup);
     const dom = rows.every(r => r.source === 'domestic');
+    $d('dfItems').innerHTML = rows.map(r => `<label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; white-space:nowrap;"><input type="checkbox" class="dfPick" value="${String(r.refId).replace(/"/g,'&quot;')}" checked style="width:auto; margin:0;"> ${String(r.itemCode||'').replace(/</g,'&lt;')} ${String(r.itemName||'').replace(/</g,'&lt;')} (${fmtQty(r.qty)})</label>`).join('');
+    $d('dfItems').querySelectorAll('.dfPick').forEach(c => c.onchange = () => { $d('dfTitle').value = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:'', attach:[], title:'', pick:picked()}).title; render(); });
     $d('dfContact').value = rec.contact || '';
     $d('dfTerms').value = [rec.payMethod, rec.payTerms].filter(Boolean).join(', ');
-    const d = buildDraft(items, sup, {purpose:$d('dfPur').value, kind:'', attach:[], title:''});
+    const d = buildDraft(items, sup, {purpose:$d('dfPur').value, kind:'', attach:[], title:'', pick:picked()});
     const ds = d.dates; $d('dfEta').value = ds.length ? (ds[0] === ds[ds.length-1] ? ds[0] : ds[0] + ' ~ ' + ds[ds.length-1]) : '';
     $d('dfTitle').value = d.title;
     $d('dfAttach').value = dom ? (sup + ' 견적서\n' + sup + ' 구매목록') : (sup + ' 인보이스(PI)\n' + sup + ' 구매목록');
@@ -6124,7 +6128,7 @@ function openDraftPanel(items){
   const render = () => {
     const d = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:$d('dfKind').value.trim() || '수전금구',
       contact:$d('dfContact').value.trim(), terms:$d('dfTerms').value.trim(), eta:$d('dfEta').value.trim(),
-      title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim())});
+      title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim()), pick:picked()});
     $d('dfPrev').innerHTML = d.html; edited = false; $d('dfMsg').textContent = '';
   };
   $d('dfPrev').addEventListener('input', () => { edited = true; });
