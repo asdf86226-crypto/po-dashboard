@@ -6102,6 +6102,7 @@ function openDraftPanel(items){
       <label>목적<select id="dfPur" style="width:100%">${Object.keys(DRAFT_PURPOSE_LABEL).map(k => `<option value="${k}">${DRAFT_PURPOSE_LABEL[k]}</option>`).join('')}</select></label>
       <label>구분 (본문 첫 줄)<input id="dfKind" value="수전금구" style="width:100%"></label>
       <label>담당자<input id="dfContact" style="width:100%"></label>
+      <label>인도조건<select id="dfInco" style="width:100%"><option>FOB</option><option>EXW</option><option value="">(없음)</option></select></label>
       <label>지급조건<input id="dfTerms" style="width:100%"></label>
       <label>입고일정<input id="dfEta" style="width:100%"></label>
       <div style="grid-column:1/-1">넣을 품목 (체크한 것만 기안에 들어갑니다)<div id="dfItems" style="display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:4px;"></div></div>
@@ -6127,7 +6128,10 @@ function openDraftPanel(items){
     $d('dfItems').innerHTML = rows.map(r => `<label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; white-space:nowrap;"><input type="checkbox" class="dfPick" value="${String(r.refId).replace(/"/g,'&quot;')}" checked style="width:auto; margin:0;"> ${String(r.itemCode||'').replace(/</g,'&lt;')} ${String(r.itemName||'').replace(/</g,'&lt;')} (${fmtQty(r.qty)})</label>`).join('');
     $d('dfItems').querySelectorAll('.dfPick').forEach(c => c.onchange = () => { $d('dfTitle').value = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:'', attach:[], title:'', pick:picked()}).title; render(); });
     $d('dfContact').value = rec.contact || '';
-    $d('dfTerms').value = [rec.payMethod, rec.payTerms].filter(Boolean).join(', ');
+    // 인도조건(FOB/EXW)은 따로 고르고, 지급조건 칸에는 결제 조건만
+    const inco = String(rec.payMethod || '').toUpperCase().match(/\b(FOB|EXW)\b/);
+    $d('dfInco').value = dom ? '' : (inco ? inco[1] : 'FOB');
+    $d('dfTerms').value = rec.payMethod && !inco ? [rec.payMethod, rec.payTerms].filter(Boolean).join(', ') : (rec.payTerms || '');
     const d = buildDraft(items, sup, {purpose:$d('dfPur').value, kind:'', attach:[], title:'', pick:picked()});
     const ds = d.dates; $d('dfEta').value = ds.length ? (ds[0] === ds[ds.length-1] ? ds[0] : ds[0] + ' ~ ' + ds[ds.length-1]) : '';
     $d('dfTitle').value = d.title;
@@ -6135,13 +6139,14 @@ function openDraftPanel(items){
   };
   const render = () => {
     const d = buildDraft(items, $d('dfSup').value, {purpose:$d('dfPur').value, kind:$d('dfKind').value.trim() || '수전금구',
-      contact:$d('dfContact').value.trim(), terms:$d('dfTerms').value.trim(), eta:$d('dfEta').value.trim(),
+      contact:$d('dfContact').value.trim(), terms:[$d('dfInco').value, $d('dfTerms').value.trim()].filter(Boolean).join(', '), eta:$d('dfEta').value.trim(),
       title:$d('dfTitle').value.trim(), attach:$d('dfAttach').value.split('\n').map(x => x.trim()), pick:picked()});
     $d('dfPrev').innerHTML = d.html; edited = false; $d('dfMsg').textContent = '';
   };
   $d('dfPrev').addEventListener('input', () => { edited = true; });
   $d('dfSup').onchange = () => { fillDefaults(); render(); };
   ['dfPur','dfKind','dfContact','dfTerms','dfEta','dfTitle','dfAttach'].forEach(id => $d(id).addEventListener('input', render));
+  $d('dfInco').addEventListener('change', render);
   $d('dfClose').onclick = () => ov.remove();
   ov.addEventListener('mousedown', e => { if(e.target === ov) ov.remove(); });
   const copyRich = async (html, text) => {
