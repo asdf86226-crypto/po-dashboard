@@ -6069,7 +6069,7 @@ function buildDraft(items, sup, opt){
   const attach = opt.attach.filter(Boolean);
   // 바깥을 <div>로 감싸면 GoWorks 편집기가 상자(박스)로 붙여 넣어서, 문단(<p>)과 표만 바로 이어 붙인다
   let html = ''
-    + '<p style="'+S.p+'">'+IND+'표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
+    + '<p style="'+S.p+' font-weight:bold;">'+IND+'표제와 관련하여 아래와 같이 '+esc(opt.kind)+' 발주를 진행코자 하오니 검토 후 재가하여 주시기 바랍니다.</p>'
     + '<p style="'+S.h+' text-align:center;">- 아 래 -</p>'
     + sec(1, '목적', [purpose1, P[1]])
     + sec(2, '발주 현황', ['매입처 : ' + sup, '담당자 : ' + (opt.contact || '[담당자]'),
