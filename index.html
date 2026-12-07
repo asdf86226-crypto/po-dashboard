@@ -7040,10 +7040,20 @@ function buildImportPayloads(p){
   });
   const ioF = ecountIoType('flowtech'); if(ioF) fPurchase.IO_TYPE = ioF;   // 22 = 부가세율 미적용
   // 대시보드가 보낸 플로우텍 발주서가 있고 아직 종결 전이면, 구매입력을 그 발주서와 연결 → 이카운트가 발주서를 종결
+  // 단, 일부만 들어온 경우(분할입고)는 연결하지 않는다 — 연결하면 이카운트가 잔량이 남아도 발주서를 종결해 버림.
+  //   같은 발주서·품목으로 이미 입고처리한 수량 + 이번 수량이 발주 수량에 차는 마지막 입고 때만 연결해서 종결.
   const poSlip = /^(\d{8})-(\d+)$/.exec(p.ecountPoSlip || '');
+  let poRemain = 0;
   if(poSlip && (p.ecountPoCompany || 'flowtech') === 'flowtech' && !p.ecountPoClosed){
-    fPurchase.ORD_DATE = poSlip[1];
-    fPurchase.ORD_NO = poSlip[2];
+    const k = String(p.itemCode||'').trim();
+    const prev = pos.filter(x => x !== p && x.ecountPoSlip === p.ecountPoSlip && String(x.itemCode||'').trim() === k && x.ecountImport && x.ecountImport.fPurchase)
+      .reduce((t, x) => t + (parseFloat(x.ciQty) || parseFloat(x.qty) || 0), 0);
+    const want = parseFloat(p.qty) || 0;
+    poRemain = Math.max(0, want - prev - pr.qty);
+    if(!(want > 0 && poRemain > 0)){
+      fPurchase.ORD_DATE = poSlip[1];
+      fPurchase.ORD_NO = poSlip[2];
+    }
   }
   const fSale = Object.assign({}, base, {
     CUST: ECOUNT_TAESUNG_CUST_IN_FLOWTECH, EMP_CD: empF,
@@ -7054,7 +7064,7 @@ function buildImportPayloads(p){
     PRICE: String(pr.saleUnit), SUPPLY_AMT: String(pr.saleSupply), VAT_AMT: String(pr.saleVat),
   });
   const ioT = ecountIoType('taesung'); if(ioT) tPurchase.IO_TYPE = ioT;
-  return { pr, ioDate, steps: {
+  return { pr, ioDate, poRemain, steps: {
     fPurchase: { company:'flowtech', api: ECOUNT_API.purchase, data: fPurchase },
     fSale:     { company:'flowtech', api: ECOUNT_API.sale,     data: fSale },
     tPurchase: { company:'taesung',  api: ECOUNT_API.purchase, data: tPurchase },
@@ -7115,7 +7125,8 @@ async function sendImportFromPanel(onlyF){
     '품목: ' + p.itemCode + ' · 수량 ' + pr.qty.toLocaleString() + '\n' +
     (pr.usedCi ? '' : '⚠️ CI금액이 없어 PI금액으로 계산합니다\n') + '\n' +
     (p.ecountImport.fPurchase ? '' : '① 플로우텍 구매입력 (' + (p.supplier||'') + ')\n   외화 ' + sym + Number(pr.amtF).toLocaleString(undefined,{maximumFractionDigits:2}) + ' × 환율 ' + pr.rate + ' = ' + won(pr.amtKrw) + ' · 부가세 없음\n'
-      + (steps.fPurchase.data.ORD_NO ? '   발주서 ' + steps.fPurchase.data.ORD_DATE + '-' + steps.fPurchase.data.ORD_NO + ' 와 연결 (발주서 종결)\n' : '')) +
+      + (steps.fPurchase.data.ORD_NO ? '   발주서 ' + steps.fPurchase.data.ORD_DATE + '-' + steps.fPurchase.data.ORD_NO + ' 와 연결 (발주서 종결)\n'
+         : (built.poRemain ? '   잔량 ' + built.poRemain.toLocaleString() + '개가 남아 발주서는 종결하지 않습니다 (나머지 입고처리 때 연결·종결)\n' : ''))) +
     (onlyF ? '\n※ 태성정밀로는 넘기지 않습니다 (②③ 없음)\n' :
     (p.ecountImport.fSale ? '' : '② 플로우텍 판매입력 (→ 태성정밀)\n') +
     (p.ecountImport.tPurchase ? '' : '③ 태성 구매입력 (← 플로우텍)\n') +
