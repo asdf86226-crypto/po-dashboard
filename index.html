@@ -4608,7 +4608,9 @@ function remainInfo(p){
   const root = p.duplicatedFrom ? (pos.find(x => x.id === p.duplicatedFrom) || p) : p;
   const group = pos.filter(x => x === root || x.duplicatedFrom === root.id);
   const want = parseFloat(root.qty) || 0;
-  const got = group.reduce((t, x) => t + (parseFloat(x.ciQty) > 0 && (x.ciDate || x.warehouseDate || x.ecountImport) ? parseFloat(x.ciQty) : 0), 0);
+  // CI 수량 칸은 '바뀐 경우만' 적으므로, 비어 있으면 그 건의 발주 수량이 다 들어온 것으로 본다
+  const recvOf = x => (x.ciDate || x.warehouseDate || (x.ecountImport && x.ecountImport.fPurchase)) ? (parseFloat(x.ciQty) > 0 ? parseFloat(x.ciQty) : (parseFloat(x.qty) || 0)) : 0;
+  const got = group.reduce((t, x) => t + recvOf(x), 0);
   // 아직 CI가 안 온 건(잔량 건이나 직접 복제한 건)이 묶음에 있으면 이미 잔량 건이 있는 것
   const pending = group.some(x => !x.ciDate && !x.warehouseDate && !(x.ecountImport && x.ecountImport.fPurchase));
   return {root, group, want, got, remain: Math.max(0, want - got), pending};
