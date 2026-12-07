@@ -1246,6 +1246,7 @@
         <div class="panel-actions">
           <button type="button" class="btn ghost" id="poCancelBtn">취소</button>
           <button type="button" class="btn ghost" id="poDuplicateBtn" style="display:none;">⧉ 이 건 복제하기 (분할 입고용)</button>
+          <button type="button" class="btn ghost" id="poRemainBtn" style="display:none; border-color:#b45309; color:#b45309;">➕ 잔량 건 만들기</button>
           <button type="submit" class="btn brass">저장</button>
         </div>
         <div class="del-link" id="poDeleteLink" style="display:none;">이 발주 삭제</div>
@@ -3396,7 +3397,7 @@ function renderPoTable(){
     return `<tr data-id="${p.id}" class="${piGroupSize>1?'pi-grouped-row':''}">
       <td>${p.reqDate||'-'}</td>
       <td>${p.requester||'-'}</td>
-      <td>${dupArrow}${p.itemName||'-'}${p.isFirstBatch?'<span class="item-badge">초도</span>':''}${p.isSample?'<span class="item-badge sample">샘플</span>':''}${p.isUrgent?'<span class="item-badge urgent">긴급</span>':''}${piTag}${apprBadge(p)}${erpBadge(p)}</td>
+      <td>${dupArrow}${p.itemName||'-'}${p.isFirstBatch?'<span class="item-badge">초도</span>':''}${p.isSample?'<span class="item-badge sample">샘플</span>':''}${p.isUrgent?'<span class="item-badge urgent">긴급</span>':''}${piTag}${p.remainEst && !p.ciDate ? `<span class="item-badge" style="background:#b45309;" title="${String(p.note||'').replace(/"/g,'&quot;')}">잔량 · 예상금액</span>` : ''}${apprBadge(p)}${erpBadge(p)}</td>
       <td style="font-family:var(--sans)">${p.itemCode||'-'}${stockSubCell(p)}</td>
       <td style="font-family:var(--sans)">${p.ciQty && parseFloat(p.ciQty)!==parseFloat(p.qty) ? `<span style="color:#dc2626; text-decoration:line-through;">${fmtQty(p.qty)}</span> → <b style="color:#dc2626; font-size:14px;">${fmtQty(p.ciQty)}</b>` : fmtQty(p.qty)}</td>
       <td>${p.supplier||'-'}</td>
@@ -4104,6 +4105,9 @@ function openPoPanel(id){
   document.getElementById('poPanelTitle').textContent = id ? '발주 수정' : '새 발주 등록';
   document.getElementById('poDeleteLink').style.display = id ? 'block' : 'none';
   document.getElementById('poDuplicateBtn').style.display = id ? 'inline-block' : 'none';
+  { const rb = document.getElementById('poRemainBtn'), rp = id ? pos.find(x => x.id === id) : null, rq = rp ? remainInfo(rp) : null;
+    rb.style.display = rq && rq.remain > 0 && !rq.pending ? 'inline-block' : 'none';
+    if(rq) rb.textContent = '➕ 잔량 건 만들기 (' + rq.remain.toLocaleString() + '개)'; }
   let poCurrencyVal = 'USD';
   if(id){
     const po = pos.find(p=>p.id===id);
@@ -4594,6 +4598,54 @@ document.getElementById('poDeleteLink').addEventListener('click', async ()=>{
   render();
   closePoPanel();
   toast('삭제되었습니다');
+});
+/* ---------- 잔량 건 (해외 분할입고) ----------
+ * CI 수량이 발주 수량보다 적게 입고처리되면, 남은 수량만큼 '잔량 건'을 만들어 진행중 목록에 둔다.
+ * 같은 발주 묶음 = 원래 건 + 그 건에서 복제된 건들(duplicatedFrom). 받은 수량 = 묶음에서 CI 수량을 넣은 건들의 합.
+ * 잔량 건: 수량·PI·발주서 정보는 이어받고, CI 수량 = 남은 수량, CI 금액 = 단가 × 남은 수량(예상), 선금은 원래 건에서 냈으므로 0%. */
+function remainInfo(p){
+  if(!p) return null;
+  const root = p.duplicatedFrom ? (pos.find(x => x.id === p.duplicatedFrom) || p) : p;
+  const group = pos.filter(x => x === root || x.duplicatedFrom === root.id);
+  const want = parseFloat(root.qty) || 0;
+  const got = group.reduce((t, x) => t + (parseFloat(x.ciQty) > 0 && (x.ciDate || x.warehouseDate || x.ecountImport) ? parseFloat(x.ciQty) : 0), 0);
+  // 아직 CI가 안 온 건(잔량 건이나 직접 복제한 건)이 묶음에 있으면 이미 잔량 건이 있는 것
+  const pending = group.some(x => !x.ciDate && !x.warehouseDate && !(x.ecountImport && x.ecountImport.fPurchase));
+  return {root, group, want, got, remain: Math.max(0, want - got), pending};
+}
+async function makeRemainCopy(p, ask){
+  const ri = remainInfo(p);
+  if(!ri || ri.remain <= 0 || ri.pending) return false;
+  if(ask && !confirm('발주 ' + ri.want.toLocaleString() + '개 중 ' + ri.got.toLocaleString() + '개만 들어왔습니다.\n\n남은 ' + ri.remain.toLocaleString()
+    + '개로 \'잔량 건\'을 만들어 진행중 목록에 둘까요?\n(CI 금액은 단가 × 남은 수량으로 예상값을 넣어 둡니다. 실제 CI가 오면 바꿔 주세요.)')) return false;
+  const base = ri.root;
+  const src = ri.group.filter(x => parseFloat(x.ciQty) > 0 && parseFloat(x.ciAmount) > 0).pop();
+  const unit = src ? parseFloat(src.ciAmount) / parseFloat(src.ciQty) : ((parseFloat(base.piAmount) || 0) / (ri.want || 1));
+  const resetFields = ['ciNo','ciDate','balancePlannedDate','balanceDate','balanceShared','balanceDeferred',
+    'shipPlannedDate','shipDate','etaPlanned','warehousePlanned','etaDate','customsCost',
+    'warehouseDate','warehouseShared','qcDate','erpDate','note','changeLog','approvalBatchId','approvalStatus',
+    'ciDocUrl','blDocUrl','plDocUrl','coDocUrl'];
+  const r = {...base};
+  resetFields.forEach(f => r[f] = '');
+  ['ecountImport','recvQty','recvDate','recvAuto'].forEach(f => delete r[f]);
+  r.id = 'po_' + Date.now();
+  r.duplicatedFrom = base.id;
+  r.ciQty = String(ri.remain);
+  r.ciAmount = String(Math.round(unit * ri.remain * 100) / 100);
+  r.depositPct = '0';                 // 선금은 원래 건에서 PI 기준으로 이미 냄 — 잔량 건은 잔금만
+  r.remainEst = true;                 // CI 금액이 예상값이라는 표시 (CI수령일을 넣으면 사라짐)
+  r.note = '잔량 ' + ri.remain.toLocaleString() + '개 (발주 ' + ri.want.toLocaleString() + '개 중 ' + ri.got.toLocaleString() + '개 입고) · CI 금액은 예상값';
+  const after = ri.group[ri.group.length - 1];
+  pos.splice(pos.indexOf(after) + 1, 0, r);
+  await savePos();
+  render();
+  toast('잔량 ' + ri.remain.toLocaleString() + '개 건을 만들었습니다 (진행중 목록)', 6000);
+  return r;
+}
+document.getElementById('poRemainBtn').addEventListener('click', async ()=>{
+  const p = editingPoId ? pos.find(x => x.id === editingPoId) : null;
+  const r = await makeRemainCopy(p, true);
+  if(r) openPoPanel(r.id);
 });
 document.getElementById('poDuplicateBtn').addEventListener('click', async ()=>{
   if(!editingPoId) return;
@@ -7155,6 +7207,8 @@ async function sendImportFromPanel(onlyF){
     await savePos();
     render();
     toast(onlyF ? '✅ 플로우텍 구매입력 완료 (태성으로는 넘기지 않음)' : '✅ 입고처리 전송 완료 (' + sent + '건)', 6000);
+    // CI 수량이 발주보다 적으면 잔량 건을 만들지 묻는다
+    setTimeout(() => { makeRemainCopy(p, true); }, 300);
   }catch(err){
     console.error('[입고처리 실패]', err);
     toast('❌ ' + (err && err.message || '전송 실패') + (sent ? ' · 앞의 ' + sent + '건은 입력됨, 다시 누르면 남은 단계만 진행' : ''), 10000);
