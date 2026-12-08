@@ -949,6 +949,11 @@
     <div class="poc-doc-meta" id="pocDocMeta"></div>
     <div id="pocResult"></div>
     <div id="pocResultPrint" class="poc-print-only"></div>
+    <div class="no-print" style="margin-top:32px;">
+      <div class="view-header"><span class="vlabel">발행한 발주서</span></div>
+      <div class="cal-hint">발주서를 인쇄/PDF 하거나 메일을 만들면 그때 품목·수량 그대로 여기에 남습니다. <b>다시 보기</b>로 같은 발주서를 다시 인쇄/PDF 할 수 있어요.</div>
+      <div id="pocHistory"></div>
+    </div>
   </div>
 
   <!-- ===================== 결재 ===================== -->
@@ -1563,6 +1568,7 @@ const DEFAULT_SUPPLIERS = [
 let pos = [];
 let domesticPos = [];
 let approvalBatches = [];
+let poDocs = [];          // 발행한 발주서 기록 [{id, at, supplier, isEn, company, how, items}]
 let suppliers = [];
 let memoNote = '';
 let teamsWebhookUrl = ''; // Teams 채널 수신 URL (Workflows/Incoming Webhook) — 이 기기에만 저장, 공유파일에는 포함되지 않음
@@ -1692,6 +1698,10 @@ async function loadData(){
       const r = await window.storage.get('approvalBatches', false);
       approvalBatches = r ? JSON.parse(r.value) : [];
     }catch(e){ approvalBatches = []; }
+    try{
+      const r = await window.storage.get('poDocs', false);
+      poDocs = r ? JSON.parse(r.value) : [];
+    }catch(e){ poDocs = []; }
     try{
       const r = await window.storage.get('suppliers', false);
       suppliers = r ? JSON.parse(r.value) : DEFAULT_SUPPLIERS.slice();
@@ -2280,6 +2290,10 @@ document.addEventListener('DOMContentLoaded', ()=>{
   }
 });
 
+async function savePoDocs(){
+  if(!hasStorage) return;
+  try{ await window.storage.set('poDocs', JSON.stringify(poDocs), false); }catch(e){ console.error(e); }
+}
 async function saveApprovalBatches(){
   if(!hasStorage) return;
   try{
@@ -2317,7 +2331,7 @@ function renderMemoPreview(){
 }
 
 async function exportData(){
-  const payload = {exportedAt: new Date().toISOString(), pos, domesticPos, approvalBatches, suppliers, fxRates, memoNote, qualityIssues};
+  const payload = {exportedAt: new Date().toISOString(), pos, domesticPos, approvalBatches, suppliers, fxRates, memoNote, qualityIssues, poDocs};
   try{ payload.qualityImages = await qiAllImages(); }catch(e){ console.warn('[입고 문제] 사진을 백업에 넣지 못했습니다', e); }
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2343,6 +2357,7 @@ function importData(file){
       pos = payload.pos;
       domesticPos = Array.isArray(payload.domesticPos) ? payload.domesticPos : [];
       approvalBatches = Array.isArray(payload.approvalBatches) ? payload.approvalBatches : [];
+      if(Array.isArray(payload.poDocs)){ poDocs = payload.poDocs; savePoDocs(); }
       suppliers = payload.suppliers;
       if(payload.fxRates) fxRates = payload.fxRates;
       if(typeof payload.memoNote === 'string') memoNote = payload.memoNote;
@@ -3080,7 +3095,7 @@ function render(){
   renderSupplierSelect();
   renderDomSupplierSelect();
   renderPocSupplierSelect();
-  renderPocResult();
+  renderPocResult(); renderPoDocs();
   renderApprView();
   renderQualityIssues();
 }
@@ -4767,7 +4782,9 @@ function renderPocSupplierSelect(){
   sel.value = current; // keep selection if still valid
 }
 
+let pocOverride = null;   // 지난 발주서 다시 보기: {items, company} — 이 동안만 그 품목으로 발주서를 그린다
 function getPocList(){
+  if(pocOverride) return pocOverride.items.map(x => Object.assign({}, x));
   const supplier = document.getElementById('pocSupplier').value;
   // 국내/해외 판별을 위해 각 아이템에 _isDom 플래그를 붙여둔다 (렌더 시 단가·금액 컬럼 표시 여부에 사용)
   const overseas = pos.filter(p=>computeStageIndex(p)===0).map(p=> Object.assign({}, p, {_isDom:false}));
@@ -4807,6 +4824,7 @@ const COMPANY_PROFILES = {
   },
 };
 function pocDomCompanyKey(){
+  if(pocOverride && pocOverride.company) return pocOverride.company;
   const sel = document.getElementById('pocDomCompany');
   return (sel && sel.value) || 'flowtech_ko';
 }
@@ -4838,8 +4856,55 @@ function normEmails(s){
 function pocFileSafe(s){
   return String(s||'').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
+/* ---------- 발행한 발주서 기록 ----------
+ * 발주서를 인쇄/PDF · 메일로 뽑을 때 그 순간의 품목(수량·단가·납기 등)을 대시보드에 남긴다.
+ * '다시 보기'를 누르면 그때 품목 그대로 발주서를 다시 그려 인쇄/PDF 할 수 있다. 같은 날 같은 품목 묶음은 한 줄로. */
+const PO_DOC_KEEP = ['id','itemCode','itemName','qty','unitPrice','poAmount','dueDate','note','supplier','reqDate','requester','currency','_isDom','piNo'];
+function recordPoDoc(gi, how){
+  if(pocOverride) return;                 // 다시 보기로 뽑은 건 새로 기록하지 않음
+  const g = pocGroupsCache[gi]; if(!g) return;
+  const [supName, items] = g;
+  const snap = items.map(p => { const o = {}; PO_DOC_KEEP.forEach(k => { if(p[k] !== undefined && p[k] !== '') o[k] = p[k]; }); return o; });
+  const isEn = !items.some(p => p._isDom), company = isEn ? '' : pocDomCompanyKey();
+  const now = new Date(), at = isoDate(now) + ' ' + String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+  const sig = supName + '|' + snap.map(x => x.id + ':' + x.qty).sort().join(',');
+  const same = poDocs.find(d => d.sig === sig && String(d.at).slice(0,10) === at.slice(0,10));
+  if(same){ same.at = at; if(!String(same.how).includes(how)) same.how = same.how + '·' + how; }
+  else poDocs.unshift({id:'pod_' + Date.now() + '_' + gi, at, supplier:supName, isEn, company, how, sig, items:snap});
+  if(poDocs.length > 300) poDocs.length = 300;
+  savePoDocs(); renderPoDocs();
+}
+function renderPoDocs(){
+  const el = document.getElementById('pocHistory'); if(!el) return;
+  if(!poDocs.length){ el.innerHTML = '<div class="poc-empty" style="padding:18px;">아직 발행한 발주서가 없습니다. 발주서를 인쇄/PDF 하거나 메일을 만들면 여기에 남습니다.</div>'; return; }
+  const esc = v => String(v==null?'':v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+  el.innerHTML = '<table class="appr-batch-table"><thead><tr><th>발행일시</th><th>공급사</th><th>품목</th><th>수량 합계</th><th>방법</th><th></th></tr></thead><tbody>'
+    + poDocs.map(d => {
+      const q = d.items.reduce((t, x) => t + (parseFloat(x.qty)||0), 0);
+      const names = d.items.slice(0, 3).map(x => esc(x.itemCode || x.itemName)).join(', ') + (d.items.length > 3 ? ' 외 ' + (d.items.length - 3) + '건' : '');
+      return '<tr><td style="white-space:nowrap;">' + esc(d.at) + '</td><td>' + esc(d.supplier) + (d.isEn ? '' : ' <span style="font-size:11px; color:var(--ink-soft);">(국내)</span>') + '</td>'
+        + '<td>' + names + '</td><td style="text-align:right;">' + q.toLocaleString() + '</td><td>' + esc(d.how) + '</td>'
+        + '<td style="white-space:nowrap;"><button type="button" class="poc-act" data-pod-view="' + esc(d.id) + '">🖨 다시 보기</button> '
+        + '<button type="button" class="poc-act" data-pod-del="' + esc(d.id) + '" style="color:var(--warn);">삭제</button></td></tr>';
+    }).join('') + '</tbody></table>';
+}
+function viewPoDoc(id){
+  const d = poDocs.find(x => x.id === id); if(!d) return;
+  pocOverride = {items: d.items, company: d.company, date: String(d.at).slice(0,10)};
+  renderPocResult();
+  const done = () => { pocOverride = null; renderPocResult(); };
+  try{ printPocGroup(0); }finally{ setTimeout(done, 1500); }
+}
+document.addEventListener('click', e => {
+  const v = e.target.closest && e.target.closest('[data-pod-view]');
+  if(v){ viewPoDoc(v.dataset.podView); return; }
+  const d = e.target.closest && e.target.closest('[data-pod-del]');
+  if(d){ if(!confirm('이 발주서 기록을 지울까요? (발주 건 자체는 그대로입니다)')) return;
+    poDocs = poDocs.filter(x => x.id !== d.dataset.podDel); savePoDocs(); renderPoDocs(); }
+});
 // 업체 하나만 인쇄/PDF — 인쇄 창의 파일 이름도 "발주서_업체명_날짜" 로 맞춰줌
 function printPocGroup(gi){
+  recordPoDoc(gi, '인쇄/PDF');
   const g = pocGroupsCache[gi];
   const target = document.querySelector(`#pocResultPrint .poc-group[data-poc-gi="${gi}"]`);
   if(!g || !target){ toast('인쇄할 항목이 없습니다'); return; }
@@ -5165,6 +5230,7 @@ function openPocMail(gi){
   const g = pocGroupsCache[gi];
   if(!g){ toast('메일을 쓸 항목이 없습니다'); return; }
   if(!confirmMissingEmail(g[0])) return;
+  recordPoDoc(gi, '메일');
   if(getMsCfg()) draftPocGroups([gi]);
   else openPocMailFallback(gi);
 }
@@ -5185,6 +5251,7 @@ document.getElementById('pocMailAll').addEventListener('click', ()=>{
   const noMail = names.filter(n=>{ const s = findSupplierByName(n); return !(s && s.email); });
   if(!confirm(`${names.length}개 업체의 발주서 메일을 아웃룩 임시보관함에 만들까요? (PDF 첨부)\n\n• ` + names.join('\n• ')
     + (noMail.length ? `\n\n※ 이메일 미입력 ${noMail.length}곳은 받는 사람이 빈 채로 만들어집니다:\n` + noMail.join(', ') : ''))) return;
+  pocGroupsCache.forEach((_, i) => recordPoDoc(i, '메일'));
   draftPocGroups(pocGroupsCache.map((_, i)=>i));
 });
 
@@ -5232,7 +5299,7 @@ function pocDomFootRow(t, screen){
 function renderPocResult(){
   const list = getPocList();
   const supplier = document.getElementById('pocSupplier').value;
-  const todayStr = isoDate(new Date());
+  const todayStr = (pocOverride && pocOverride.date) || isoDate(new Date());   // 다시 보기면 처음 발행한 날짜
   const todayDisplayEn = new Date().toLocaleDateString('en-US', {year:'numeric', month:'2-digit', day:'2-digit'});
 
   // 화면에는 안 보이고 인쇄/PDF 시에만 나타나는 영문 메타 정보
@@ -5373,6 +5440,7 @@ document.getElementById('pocPrint').addEventListener('click', ()=>{
     toast('인쇄할 항목이 없습니다');
     return;
   }
+  pocGroupsCache.forEach((_, i) => recordPoDoc(i, '인쇄/PDF'));
   window.print();
 });
 document.getElementById('pocDownload').addEventListener('click', ()=>{
