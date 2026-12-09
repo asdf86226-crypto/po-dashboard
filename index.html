@@ -4554,8 +4554,61 @@ const DOC_MAX = 100 * 1024 * 1024;
 const DOC_SP_ROOT = '오정민매니저/수입서류';
 // 쉐어포인트 파일·폴더 이름에 쓸 수 없는 글자(" * : < > ? / \ |)는 _ 로 바꾼다
 function spSafeName(s){ return String(s||'').replace(/["*:<>?\/\\|#%]/g, '_').replace(/[\s.]+$/,'').replace(/^\s+/,'').slice(0, 120) || '_'; }
+/* 포털에 놓인 mms-sharepoint.js 는 포털용으로 고친 예전 판이라 쓰기 기능(uploadFile·listTree)이 없을 수 있다.
+ * 그럴 땐 같은 앱(clientId)·같은 로그인 기록(localStorage)으로 여기서 직접 만들어 붙인다. */
+function ensureSpWrite(){
+  const M = window.MmsSp; if(!M || (M.uploadFile && M.listTree)) return M;
+  const CFG = Object.assign({ clientId:'04714dbd-d7c3-4e27-b5e1-21ca15176c83', tenantId:'affff796-2619-44f3-979f-6d2852623593',
+    host:'tsbath.sharepoint.com', site:'/sites/TDC', root:'MMS' }, M.CFG || {});
+  let appP = null, siteP = null;
+  const loadMsal = () => window.msal ? Promise.resolve() : new Promise((ok, bad) => { const sc = document.createElement('script');
+    sc.src = window.MMS_SP_MSAL_SRC || 'vendor/msal-browser.min.js'; sc.onload = ok; sc.onerror = () => bad(new Error('로그인 도구를 불러오지 못했습니다')); document.head.appendChild(sc); });
+  const getApp = () => appP || (appP = (async () => { await loadMsal();
+    const app = new msal.PublicClientApplication({ auth:{ clientId:CFG.clientId, authority:'https://login.microsoftonline.com/' + CFG.tenantId,
+      redirectUri: new URL('auth.html', location.href).href }, cache:{ cacheLocation:'localStorage' } });
+    await app.initialize(); return app; })().catch(e => { appP = null; throw e; }));
+  async function tokenWrite(interactive){
+    const app = await getApp(); const acc = app.getAllAccounts().find(a => a.tenantId === CFG.tenantId) || null;
+    if(acc){ try{ return (await app.acquireTokenSilent({ scopes:['Sites.ReadWrite.All'], account:acc })).accessToken; }catch(e){ if(!interactive){ e.needLogin = true; throw e; } } }
+    else if(!interactive){ const e = new Error('쉐어포인트 로그인이 필요합니다'); e.needLogin = true; throw e; }
+    return (await app.acquireTokenPopup({ scopes:['Sites.ReadWrite.All'], account: acc || undefined })).accessToken;
+  }
+  async function httpErr(res, what){ let m = ''; try{ const j = await res.json(); m = j && j.error && (j.error.code + ': ' + j.error.message); }catch(e){}
+    const e = new Error(what + ' — 쉐어포인트 오류 ' + res.status + (m ? ' (' + m + ')' : '')); e.status = res.status; return e; }
+  const siteId = t => siteP || (siteP = (async () => { const K = 'mmsSpSiteId:' + CFG.host + CFG.site;
+    try{ const c = localStorage.getItem(K); if(c) return c; }catch(e){}
+    const r = await fetch('https://graph.microsoft.com/v1.0/sites/' + CFG.host + ':' + CFG.site + '?$select=id', { headers:{ Authorization:'Bearer ' + t } });
+    if(!r.ok) throw await httpErr(r, '쉐어포인트 사이트'); const id = (await r.json()).id; try{ localStorage.setItem(K, id); }catch(e){} return id; })().catch(e => { siteP = null; throw e; }));
+  const itemUrl = async (path, t) => 'https://graph.microsoft.com/v1.0/sites/' + (await siteId(t)) + '/drive/root:/' +
+    [CFG.root].concat(String(path).split('/')).filter(Boolean).map(encodeURIComponent).join('/');
+  M.tokenWrite = M.tokenWrite || tokenWrite;
+  M.uploadFile = async (path, file, interactive) => {
+    const t = await M.tokenWrite(interactive); const base = await itemUrl(path, t);
+    if(file.size <= 4 * 1024 * 1024){
+      const r = await fetch(base + ':/content?@microsoft.graph.conflictBehavior=rename', { method:'PUT', headers:{ Authorization:'Bearer ' + t, 'Content-Type': file.type || 'application/octet-stream' }, body:file });
+      if(!r.ok) throw await httpErr(r, path); return r.json();
+    }
+    const s0 = await fetch(base + ':/createUploadSession', { method:'POST', headers:{ Authorization:'Bearer ' + t, 'Content-Type':'application/json' },
+      body: JSON.stringify({ item:{ '@microsoft.graph.conflictBehavior':'rename' } }) });
+    if(!s0.ok) throw await httpErr(s0, path); const up = (await s0.json()).uploadUrl; const CH = 320 * 1024 * 12;
+    for(let at = 0; at < file.size; at += CH){ const end = Math.min(at + CH, file.size);
+      const r = await fetch(up, { method:'PUT', headers:{ 'Content-Range':'bytes ' + at + '-' + (end - 1) + '/' + file.size }, body:file.slice(at, end) });
+      if(!r.ok && r.status !== 202) throw await httpErr(r, path); if(end === file.size) return r.json(); }
+  };
+  M.listTree = async (path, interactive) => {
+    const t = await M.token(interactive); const out = [];
+    const walk = async (pp, depth) => { let url = (await itemUrl(pp, t)) + ':/children?$select=id,name,webUrl,folder,file&$top=200';
+      while(url){ const r = await fetch(url, { headers:{ Authorization:'Bearer ' + t }, cache:'no-store' });
+        if(r.status === 404 && pp === path) return; if(!r.ok) throw await httpErr(r, pp); const j = await r.json();
+        for(const it of j.value || []){ const cp = pp + '/' + it.name;
+          if(it.folder){ if(depth < 6) await walk(cp, depth + 1); } else out.push({ name:it.name, path:cp, webUrl:it.webUrl, id:it.id }); }
+        url = j['@odata.nextLink'] || ''; } };
+    await walk(path, 0); return out;
+  };
+  return M;
+}
 async function uploadDoc(input, file, btn){
-  if(!window.MmsSp){ toast('mms-sharepoint.js 를 불러오지 못했습니다', 6000); return; }
+  if(!ensureSpWrite()){ toast('mms-sharepoint.js 를 불러오지 못했습니다', 6000); return; }
   if(file.size > DOC_MAX){ toast('파일이 너무 큽니다 (100MB까지)'); return; }
   if(input.value && !confirm('이미 링크가 있습니다. 새 파일 링크로 바꿀까요?\n\n지금 링크: ' + input.value)) return;
   const kind = DOC_UP[input.name];
@@ -4595,6 +4648,7 @@ async function migrateDriveDocLinks(interactive){
   if(!countDriveLinks()){ if(interactive) toast('바꿀 구글드라이브 서류 링크가 없습니다'); return 0; }
   _docMigAt = Date.now(); _docMigBusy = true;
   try{
+    ensureSpWrite();
     if(!interactive && !(await MmsSp.signedIn())) return null;
     let gmap;
     try{ gmap = JSON.parse(new TextDecoder('utf-8').decode((await MmsSp.download(DOC_GMAP_PATH, interactive)).bytes)); }
