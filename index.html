@@ -60,7 +60,7 @@
   body.viewer .brand .go-link{display:none}   /* 공유 열람용 화면에서는 숨김 */
   .brand .sub{font-size:12px; color:#aab7c6; margin-left:2px; font-family:var(--sans); font-weight:600; letter-spacing:.2px; border-left:1px solid #3a4a68; padding-left:12px;}
   .tabs{display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;}
-  /* 수입서류 칸 — 파일을 끌어다 놓거나 📎 로 골라 구글드라이브에 올리고 링크를 채운다 */
+  /* 수입서류 칸 — 파일을 끌어다 놓거나 📎 로 골라 회사 쉐어포인트에 올리고 링크를 채운다 */
   .doc-up{display:flex; gap:6px; align-items:center}
   .doc-up input{flex:1; min-width:0}
   .doc-up .doc-pick{flex:none; border:1px solid var(--line); background:#fff; border-radius:6px; padding:6px 9px; cursor:pointer; font-size:13px; line-height:1}
@@ -1150,7 +1150,7 @@
             </div>
             <div class="fgroup"><label>생산완료 예정일</label><input type="date" name="prodDueDate"></div>
           </div>
-          <div class="fgroup"><label>PI 문서 링크 <span style="font-weight:400; color:var(--ink-soft); text-transform:none;">(구글드라이브)</span></label><input type="url" name="piDocUrl" placeholder="https://drive.google.com/..."></div>
+          <div class="fgroup"><label>PI 문서 링크 </label><input type="url" name="piDocUrl" placeholder="https://tsbath.sharepoint.com/..."></div>
         </fieldset>
 
         <fieldset class="fieldset" id="fs3">
@@ -1201,12 +1201,12 @@
             </div>
           </div>
           <div class="frow">
-            <div class="fgroup"><label>CI 문서 링크 <span style="font-weight:400; color:var(--ink-soft); text-transform:none;">(구글드라이브)</span></label><input type="url" name="ciDocUrl" placeholder="https://drive.google.com/..."></div>
-            <div class="fgroup"><label>BL 문서 링크</label><input type="url" name="blDocUrl" placeholder="https://drive.google.com/..."></div>
+            <div class="fgroup"><label>CI 문서 링크 </label><input type="url" name="ciDocUrl" placeholder="https://tsbath.sharepoint.com/..."></div>
+            <div class="fgroup"><label>BL 문서 링크</label><input type="url" name="blDocUrl" placeholder="https://tsbath.sharepoint.com/..."></div>
           </div>
           <div class="frow">
-            <div class="fgroup"><label>패킹리스트(PL) 링크</label><input type="url" name="plDocUrl" placeholder="https://drive.google.com/..."></div>
-            <div class="fgroup"><label>원산지증명서 링크</label><input type="url" name="coDocUrl" placeholder="https://drive.google.com/..."></div>
+            <div class="fgroup"><label>패킹리스트(PL) 링크</label><input type="url" name="plDocUrl" placeholder="https://tsbath.sharepoint.com/..."></div>
+            <div class="fgroup"><label>원산지증명서 링크</label><input type="url" name="coDocUrl" placeholder="https://tsbath.sharepoint.com/..."></div>
           </div>
         </fieldset>
 
@@ -1529,7 +1529,7 @@ let poDoneFilter = null, domDoneFilter = null;   // 공급사 칩의 진행중/�
 const STAGE_COLORS = ["#94a3b8","#ea580c","#d97706","#ca8a04","#65a30d","#0d9488","#0284c7","#2563eb","#7c3aed","#16a34a"];
 const STAGE_COLORS_CONSOLE = STAGE_COLORS;
 function stripStageNum(label){ return label.replace(/^[①-⑩]\s*/, ''); }
-// 발주 건에 연결된 구글드라이브 문서 링크(PI/CI/BL/PL/원산지증명서)를 텍스트 배지 형태로 표시 (이모지는 기기별로 깨질 수 있어 사용하지 않음)
+// 발주 건에 연결된 쉐어포인트·구글드라이브 문서 링크(PI/CI/BL/PL/원산지증명서)를 텍스트 배지 형태로 표시 (이모지는 기기별로 깨질 수 있어 사용하지 않음)
 const DOC_LINK_DEFS = [
   {key:'piDocUrl', cls:'doc-pi', text:'PI', label:'PI 문서'},
   {key:'ciDocUrl', cls:'doc-ci', text:'CI', label:'CI 문서'},
@@ -4547,18 +4547,16 @@ async function autoSyncCiFields(){
 }
 /* ===================== 수입서류 올리기 =====================
  * PI · CI · BL · PL · 원산지증명서 칸에 파일을 끌어다 놓거나 📎 로 고르면,
- * 구매요청 대시보드의 구글 Apps Script 가 내 구글드라이브 '수입서류/공급사/PI번호' 폴더에 올리고 링크를 돌려준다.
+ * 회사 쉐어포인트 TDC › MMS › 오정민매니저 › 수입서류 › 공급사 › PI번호 폴더에 올리고 그 링크를 채운다.
  * 링크를 직접 붙여넣는 것도 그대로 된다. 이미 링크가 있으면 바꿀지 먼저 묻는다. */
 const DOC_UP = { piDocUrl:'PI', ciDocUrl:'CI', blDocUrl:'BL', plDocUrl:'PL', coDocUrl:'CO' };
-const DOC_MAX = 25 * 1024 * 1024;
-function fileToBase64(file){
-  return new Promise((ok, bad) => { const r = new FileReader();
-    r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => bad(r.error); r.readAsDataURL(file); });
-}
+const DOC_MAX = 100 * 1024 * 1024;
+const DOC_SP_ROOT = '오정민매니저/수입서류';
+// 쉐어포인트 파일·폴더 이름에 쓸 수 없는 글자(" * : < > ? / \ |)는 _ 로 바꾼다
+function spSafeName(s){ return String(s||'').replace(/["*:<>?\/\\|#%]/g, '_').replace(/[\s.]+$/,'').replace(/^\s+/,'').slice(0, 120) || '_'; }
 async function uploadDoc(input, file, btn){
-  const url = reqGetUrl();
-  if(!url){ toast('먼저 📥 구매요청 및 재고 가져오기를 한 번 눌러 구매요청 대시보드와 연결해 주세요', 6000); return; }
-  if(file.size > DOC_MAX){ toast('파일이 너무 큽니다 (25MB까지)'); return; }
+  if(!window.MmsSp){ toast('mms-sharepoint.js 를 불러오지 못했습니다', 6000); return; }
+  if(file.size > DOC_MAX){ toast('파일이 너무 큽니다 (100MB까지)'); return; }
   if(input.value && !confirm('이미 링크가 있습니다. 새 파일 링크로 바꿀까요?\n\n지금 링크: ' + input.value)) return;
   const kind = DOC_UP[input.name];
   const f = input.form.elements;
@@ -4566,26 +4564,79 @@ async function uploadDoc(input, file, btn){
   const pi = (f.piNo && f.piNo.value.trim()) || '';
   const ref = (kind === 'PI' ? pi : (f.ciNo && f.ciNo.value.trim())) || pi;
   const name = kind + (ref ? '_' + ref : '') + '_' + file.name;
+  const path = [DOC_SP_ROOT, spSafeName(supplier || '공급사없음'), spSafeName(pi || 'PI번호없음'), spSafeName(name)].join('/');
   const old = btn.textContent; btn.disabled = true; btn.textContent = '⏳';
   try{
-    const data = await fileToBase64(file);
-    const r = await fetch(url, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ action:'uploadDoc', supplier, pi, name, mime:file.type || 'application/octet-stream', data }) });
-    let res = null; try{ res = await r.json(); }catch(e){}
-    if(res && res.ok && res.url){
-      input.value = res.url;
-      input.dispatchEvent(new Event('input', { bubbles:true }));
-      input.dispatchEvent(new Event('change', { bubbles:true }));
-      toast('✅ ' + kind + ' 문서를 구글드라이브에 올렸습니다 — 저장을 누르면 반영됩니다', 4000);
-    }else if(res && res.ok){
-      toast('구글 Apps Script 코드가 예전 버전입니다 — 구매요청 대시보드의 새 코드를 붙여넣고 다시 배포해 주세요', 8000);
-    }else{
-      toast('올리기 실패 — ' + ((res && res.error) || ('응답 ' + r.status)), 8000);
-    }
+    const item = await MmsSp.uploadFile(path, file, true);
+    if(!item || !item.webUrl) throw new Error('올린 파일의 주소를 받지 못했습니다');
+    input.value = item.webUrl;
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+    input.dispatchEvent(new Event('change', { bubbles:true }));
+    toast('✅ ' + kind + ' 문서를 회사 쉐어포인트(MMS › 오정민매니저 › 수입서류)에 올렸습니다 — 저장을 누르면 반영됩니다', 5000);
   }catch(e){
-    toast('올리기 실패 — ' + (e && e.message || '네트워크 오류'), 8000);
+    toast('올리기 실패 — ' + ((MmsSp.errorText && MmsSp.errorText(e)) || (e && e.message) || '네트워크 오류'), 9000);
   }finally{ btn.disabled = false; btn.textContent = old; }
 }
+/* ----- 예전 구글드라이브 서류 링크 → 쉐어포인트 링크로 바꾸기 -----
+ * 구글드라이브 '수입서류' 폴더를 통째로 쉐어포인트 MMS › 오정민매니저 › 수입서류 에 올려 두면,
+ * 발주현황/수입서류_구글링크.json(구글 파일번호 → 파일 이름) 을 보고 같은 이름의 쉐어포인트 파일 링크로 바꾼다.
+ * 담당자 화면에서 열 때 자동으로 한 번 확인한다. 못 찾은 링크는 구글 링크 그대로 둔다. */
+const DOC_GMAP_PATH = '오정민매니저/발주현황/수입서류_구글링크.json';
+function driveIdOf(u){ const m = String(u||'').match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]{10,})/); return m ? m[1] : ''; }
+function countDriveLinks(){
+  let n = 0;
+  for(const list of [pos, domesticPos]) for(const p of (list||[])) for(const k of Object.keys(DOC_UP)) if(driveIdOf(p[k])) n++;
+  return n;
+}
+let _docMigBusy = false, _docMigAt = 0;
+async function migrateDriveDocLinks(interactive){
+  if(VIEWER || PO_RETIRED || !window.MmsSp || _docMigBusy) return null;
+  if(!interactive && Date.now() - _docMigAt < 10 * 60000) return null;
+  if(!countDriveLinks()){ if(interactive) toast('바꿀 구글드라이브 서류 링크가 없습니다'); return 0; }
+  _docMigAt = Date.now(); _docMigBusy = true;
+  try{
+    if(!interactive && !(await MmsSp.signedIn())) return null;
+    let gmap;
+    try{ gmap = JSON.parse(new TextDecoder('utf-8').decode((await MmsSp.download(DOC_GMAP_PATH, interactive)).bytes)); }
+    catch(e){ if(interactive) toast('구글 링크 목록 파일을 찾지 못했습니다 — ' + ((e && e.message) || ''), 8000); return null; }
+    const files = await MmsSp.listTree(DOC_SP_ROOT, interactive);
+    if(!files.length){ if(interactive) toast('쉐어포인트 MMS › 오정민매니저 › 수입서류 폴더에 아직 파일이 없습니다', 8000); return 0; }
+    const byPath = {}, byName = {};
+    const norm = s => String(s||'').normalize('NFC').toLowerCase();
+    for(const f of files){
+      byPath[norm(f.path.slice(DOC_SP_ROOT.length + 1))] = f.webUrl;
+      (byName[norm(f.name)] = byName[norm(f.name)] || []).push(f);
+    }
+    const find = g => {
+      const m = gmap.files && gmap.files[g]; if(!m) return '';
+      if(byPath[norm(m.path)]) return byPath[norm(m.path)];
+      const c = byName[norm(m.name)] || [];
+      if(c.length === 1) return c[0].webUrl;
+      const tail = norm(m.path);                              // 같은 이름이 여러 개면 폴더까지 맞는 것
+      const hit = c.find(f => norm(f.path).endsWith('/' + tail)) || c.find(f => tail.indexOf(norm(f.path.split('/').slice(-2,-1)[0])) >= 0);
+      return hit ? hit.webUrl : '';
+    };
+    let changed = 0, missing = 0;
+    for(const list of [pos, domesticPos]) for(const p of (list||[])) for(const k of Object.keys(DOC_UP)){
+      const g = driveIdOf(p[k]); if(!g) continue;
+      const w = find(g);
+      if(w){ p[k] = w; changed++; } else missing++;
+    }
+    if(changed){
+      await savePos(); await saveDomesticPos(); render();
+      toast('📄 예전 구글드라이브 서류 링크 ' + changed + '개를 회사 쉐어포인트 링크로 바꿨습니다' + (missing ? ' (못 찾은 ' + missing + '개는 그대로)' : ''), 7000);
+    }else if(interactive){
+      toast('쉐어포인트에서 같은 파일을 찾지 못했습니다 (' + missing + '개) — 구글드라이브 수입서류 폴더를 올렸는지 확인해 주세요', 8000);
+    }
+    return changed;
+  }catch(e){
+    console.warn('[수입서류 링크 바꾸기]', e && e.message);
+    if(interactive) toast('링크 바꾸기 실패 — ' + ((MmsSp.errorText && MmsSp.errorText(e)) || (e && e.message) || ''), 8000);
+    return null;
+  }finally{ _docMigBusy = false; }
+}
+window.migrateDriveDocLinks = migrateDriveDocLinks;
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') setTimeout(() => migrateDriveDocLinks(false), 3000); });
 function setupDocUploads(form){
   if(!form || VIEWER) return;
   Object.keys(DOC_UP).forEach(nm => {
@@ -4596,7 +4647,7 @@ function setupDocUploads(form){
     const pick = document.createElement('input'); pick.type = 'file'; pick.hidden = true;
     pick.accept = '.pdf,.jpg,.jpeg,.png,.xlsx,.xls,.doc,.docx';
     const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'doc-pick';
-    btn.textContent = '📎'; btn.title = '파일을 골라 구글드라이브에 올리고 링크를 채웁니다 (칸에 끌어다 놓아도 됩니다)';
+    btn.textContent = '📎'; btn.title = '파일을 골라 회사 쉐어포인트에 올리고 링크를 채웁니다 (칸에 끌어다 놓아도 됩니다)';
     wrap.appendChild(btn); wrap.appendChild(pick);
     input.placeholder = '파일을 끌어다 놓거나 📎 · 링크 붙여넣기';
     btn.addEventListener('click', () => pick.click());
@@ -7888,6 +7939,7 @@ async function bootData(){
   }
   await loadData();
   setTimeout(checkSpNewer, 1200);
+  setTimeout(() => migrateDriveDocLinks(false), 5000);
 }
 bootData();
 renderRetiredBanner();

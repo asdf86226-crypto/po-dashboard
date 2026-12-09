@@ -79,6 +79,24 @@
   }
 
   /** 이 브라우저에 로그인 기록이 있는지 (창을 띄우지 않고 자동으로 가져와도 되는지) */
+  /** 쓰기용 토큰 (수입서류 올리기용) — 읽기 토큰과 따로 받아서, 읽기만 하는 화면은 그대로 둔다.
+   *  처음 한 번 '쓰기 권한' 동의 창이 뜰 수 있다. interactive=false 면 창 없이 시도만 한다 */
+  const WRITE_SCOPES = ['Sites.ReadWrite.All'];
+  async function tokenWrite(interactive) {
+    const app = await getApp();
+    const acc = accountOf(app);
+    if (acc) {
+      try { return (await app.acquireTokenSilent({ scopes: WRITE_SCOPES, account: acc })).accessToken; }
+      catch (e) { if (!interactive) { e.needLogin = true; throw e; } }
+    } else if (!interactive) { const e = new Error('쉐어포인트 로그인이 필요합니다'); e.needLogin = true; throw e; }
+    return (await app.acquireTokenPopup({ scopes: WRITE_SCOPES, account: acc || undefined })).accessToken;
+  }
+  /** 로그인한 사람 이름 */
+  async function userName() {
+    try { const a = accountOf(await getApp()); return a ? (a.name || a.username || '') : ''; } catch (e) { return ''; }
+  }
+
+  /** 이 브라우저에 로그인 기록이 있는지 (창을 띄우지 않고 자동으로 가져와도 되는지) */
   async function signedIn() {
     try { return !!accountOf(await getApp()); } catch (e) { return false; }
   }
@@ -134,6 +152,65 @@
     return { meta: m, bytes: await res.arrayBuffer() };
   }
 
+  /** 텍스트 파일 올리기(덮어쓰기). eTag 를 주면 그 사이 남이 고쳤을 때 412 오류로 알려 준다 (덮어쓰지 않음).
+   *  eTag 가 null 이면 새 파일로만 만든다(이미 있으면 412). 돌려주는 값: 올린 파일 정보 */
+  async function upload(path, text, eTag, interactive) {
+    const t = await tokenWrite(interactive);
+    const h = { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json; charset=utf-8' };
+    if (eTag) h['If-Match'] = eTag; else if (eTag === null) h['If-None-Match'] = '*';
+    const res = await fetch((await itemUrl(path, t)) + ':/content', { method: 'PUT', headers: h, body: text });
+    if (!res.ok) throw await httpError(res, path);
+    return res.json();
+  }
+
+  /** 파일(PDF·사진 등) 올리기. 같은 이름이 있으면 '이름 (1).pdf' 처럼 새 이름으로 올린다(덮어쓰지 않음).
+   *  4MB 넘으면 나눠 올리기(업로드 세션)를 쓴다. 돌려주는 값: 올린 파일 정보(webUrl 포함) */
+  async function uploadFile(path, file, interactive) {
+    const t = await tokenWrite(interactive);
+    const base = await itemUrl(path, t);
+    if (file.size <= 4 * 1024 * 1024) {
+      const res = await fetch(base + ':/content?@microsoft.graph.conflictBehavior=rename', {
+        method: 'PUT', headers: { Authorization: 'Bearer ' + t, 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+      if (!res.ok) throw await httpError(res, path);
+      return res.json();
+    }
+    const s = await fetch(base + ':/createUploadSession', { method: 'POST',
+      headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } }) });
+    if (!s.ok) throw await httpError(s, path);
+    const up = (await s.json()).uploadUrl;
+    const CH = 320 * 1024 * 12;                              // 3.75MB (320KB 의 배수여야 한다)
+    for (let at = 0; at < file.size; at += CH) {
+      const end = Math.min(at + CH, file.size);
+      const res = await fetch(up, { method: 'PUT', headers: { 'Content-Range': `bytes ${at}-${end - 1}/${file.size}` }, body: file.slice(at, end) });
+      if (!res.ok && res.status !== 202) throw await httpError(res, path);
+      if (end === file.size) return res.json();
+    }
+  }
+
+  /** 폴더 안의 모든 파일(하위 폴더까지). 돌려주는 값: [{name, path, webUrl, id}] (path 는 MMS 기준) */
+  async function listTree(path, interactive, maxDepth) {
+    const t = await token(interactive);
+    const out = [];
+    async function walk(p, depth) {
+      let url = (await itemUrl(p, t)) + ':/children?$select=id,name,webUrl,folder,file&$top=200';
+      while (url) {
+        const res = await fetch(url, { headers: { Authorization: 'Bearer ' + t }, cache: 'no-store' });
+        if (res.status === 404 && p === path) return;
+        if (!res.ok) throw await httpError(res, p);
+        const j = await res.json();
+        for (const it of j.value || []) {
+          const cp = p + '/' + it.name;
+          if (it.folder) { if (depth < (maxDepth || 6)) await walk(cp, depth + 1); }
+          else out.push({ name: it.name, path: cp, webUrl: it.webUrl, id: it.id });
+        }
+        url = j['@odata.nextLink'] || '';
+      }
+    }
+    await walk(path, 0);
+    return out;
+  }
+
   /** 보고서 최신 파일 경로. 예) reportPath('태성정밀', '재고현황') */
   function reportPath(company, report) {
     return `${company}/${report}/${report}_최신.xlsx`;
@@ -155,5 +232,5 @@
     return s.trim().slice(0, 400);
   }
 
-  window.MmsSp = { CFG, COMPANIES, token, signedIn, meta, download, reportPath, errorText };
+  window.MmsSp = { CFG, COMPANIES, token, tokenWrite, userName, signedIn, meta, download, upload, uploadFile, listTree, reportPath, errorText };
 })();
