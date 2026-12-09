@@ -1668,6 +1668,7 @@ async function loadData(){
     }catch(e){ /* localStorage 접근 실패 (프라이빗 모드 등) → in-memory 모드 유지 */ }
   }
   hasStorage = !!(window.storage && typeof window.storage.get === 'function');
+  if(hasStorage) wrapStorageForSp();
 
   if(hasStorage){
     try{
@@ -2849,7 +2850,8 @@ async function pushAutoSnap(){
   body.updatedAt = d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes());
   try{
     const r = await fetch(autoSnapUrl, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-    if(r.ok || r.status===202){ _autoSnapSent = sig; _autoSnapErr = ''; console.log('[자동 보내기] 최신 내용 저장', body.updatedAt); }
+    if(r.ok || r.status===202){ _autoSnapSent = sig; _autoSnapErr = '';
+      try{ const sa = JSON.parse(body.poJson).full.savedAt; if(sa) localStorage.setItem('po_dash:pushedAt', sa); }catch(e){} console.log('[자동 보내기] 최신 내용 저장', body.updatedAt); }
     else{
       let t = ''; try{ t = (await r.text()).slice(0, 300); }catch(e){}
       _autoSnapErr = '응답 ' + r.status + (t ? ' · ' + t : '');
@@ -2880,8 +2882,74 @@ function buildPoJsonForAsk(){
   return JSON.stringify({ at: isoDate(new Date()), items, full: buildSpViewerSnapshot() });
 }
 function buildSpViewerSnapshot(){
-  return { pos, domesticPos, approvalBatches, suppliers, fxRates, qualityIssues, poDocs };
+  return { pos, domesticPos, approvalBatches, suppliers, fxRates, qualityIssues, poDocs, savedAt: spLocalChangedAt() };
 }
+/* ===================== 쉐어포인트를 발주현황 저장소로 =====================
+ * 저장할 때마다 전체 자료가 자동 보내기 흐름으로 쉐어포인트 발주현황.json(full)에 올라간다.
+ * 담당자 화면을 열면(그리고 다시 볼 때) 그 파일의 savedAt 이 이 브라우저의 마지막 수정보다 새것이면
+ * 쉐어포인트 자료로 바꿔 쓴다 → GitHub · 포털 어디서 고쳐도 같은 자료. 사진(IndexedDB)은 브라우저마다 따로. */
+const SP_DATA_KEYS = ['pos','domesticPos','approvalBatches','suppliers','fxRates','qualityIssues','poDocs'];
+const SP_CHANGED_KEY = 'po_dash:changedAt';
+let _rawStorageSet = null, _spAdopting = false;
+function spLocalChangedAt(){ try{ return localStorage.getItem(SP_CHANGED_KEY) || ''; }catch(e){ return ''; } }
+function wrapStorageForSp(){
+  if(_rawStorageSet) return;
+  _rawStorageSet = window.storage.set.bind(window.storage);
+  window.storage.set = async (k, v, sh) => {
+    const r = await _rawStorageSet(k, v, sh);
+    if(!_spAdopting && SP_DATA_KEYS.indexOf(k) >= 0){
+      try{ localStorage.setItem(SP_CHANGED_KEY, new Date().toISOString()); }catch(e){}
+      autoSnapSoon();
+    }
+    return r;
+  };
+  // 처음 쓰는 브라우저: 자료가 있으면 이 자료를 기준으로(지금 시각), 없으면 쉐어포인트 자료를 받는다
+  if(!spLocalChangedAt()){
+    let has = false; try{ has = localStorage.getItem('po_dash:pos') !== null; }catch(e){}
+    if(has){ try{ localStorage.setItem(SP_CHANGED_KEY, new Date().toISOString()); }catch(e){} }
+  }
+}
+let _spCheckAt = 0, _spCheckBusy = false;
+async function checkSpNewer(){
+  if(VIEWER || PO_RETIRED || !hasStorage || !window.MmsSp || _spCheckBusy) return;
+  if(Date.now() - _spCheckAt < 60000) return;
+  _spCheckAt = Date.now(); _spCheckBusy = true;
+  try{
+    if(!(await MmsSp.signedIn())) return;
+    let snap = null;
+    for(const path of SP_PO_PATHS){
+      try{
+        const r = await MmsSp.download(path, false);
+        const j = JSON.parse(new TextDecoder('utf-8').decode(r.bytes));
+        snap = j && j.full; break;
+      }catch(e){ if(e && e.status === 404) continue; throw e; }
+    }
+    if(!snap || !snap.savedAt || !Array.isArray(snap.pos)) return;
+    const local = spLocalChangedAt();
+    if(local && snap.savedAt <= local) return;           // 이 브라우저 자료가 같거나 더 새것
+    let pushed = ''; try{ pushed = localStorage.getItem('po_dash:pushedAt') || ''; }catch(e){}
+    if(local && local > pushed) return;                   // 아직 올리지 않은 수정이 있으면 덮지 않는다(곧 올라감)
+    _spAdopting = true;
+    try{
+      pos = snap.pos;
+      domesticPos = Array.isArray(snap.domesticPos) ? snap.domesticPos : [];
+      approvalBatches = Array.isArray(snap.approvalBatches) ? snap.approvalBatches : [];
+      if(Array.isArray(snap.suppliers) && snap.suppliers.length) suppliers = snap.suppliers;
+      if(snap.fxRates) fxRates = snap.fxRates;
+      qualityIssues = Array.isArray(snap.qualityIssues) ? snap.qualityIssues : [];
+      if(Array.isArray(snap.poDocs)) poDocs = snap.poDocs;
+      for(const [k, v] of [['pos',pos],['domesticPos',domesticPos],['approvalBatches',approvalBatches],['suppliers',suppliers],['fxRates',fxRates],['qualityIssues',qualityIssues],['poDocs',poDocs]])
+        await window.storage.set(k, JSON.stringify(v), false);
+      try{ localStorage.setItem(SP_CHANGED_KEY, snap.savedAt); localStorage.setItem('po_dash:pushedAt', snap.savedAt); }catch(e){}
+    }finally{ _spAdopting = false; }
+    document.getElementById('fxKrw').value = fxRates.krw;
+    document.getElementById('fxCny').value = fxRates.cny;
+    render();
+    toast('쉐어포인트에서 최신 발주현황을 불러왔습니다 (' + new Date(snap.savedAt).toLocaleString('ko-KR') + ' 저장분)', 6000);
+  }catch(e){ console.warn('[쉐어포인트 발주현황] 최신 자료 확인 실패:', e && e.message); }
+  finally{ _spCheckBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') checkSpNewer(); });
 // 월별비용(해외 발주만) → 팀즈 메시지용 HTML (팀즈는 인라인 스타일을 지우므로 표 · 굵게 · 이모지만 쓴다)
 function buildMonthCostTeamsHtml(){
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
@@ -7808,7 +7876,8 @@ async function bootData(){
     openSpViewer(false);              // 로그인 기록이 있으면 창 없이 바로 불러온다
     return;
   }
-  loadData();
+  await loadData();
+  setTimeout(checkSpNewer, 1200);
 }
 bootData();
 renderRetiredBanner();
