@@ -2162,7 +2162,7 @@ async function syncReqQty(rows){
   return changes.length;
 }
 // 구매요청 저장소가 회사 쉐어포인트로 옮겨지면 true (구매요청 대시보드의 SP_STORE_ON 과 같이 바꾼다)
-const PR_SP_ON = false;
+const PR_SP_ON = true;
 const PR_SP_PATH = '오정민매니저/구매요청/구매요청.json';
 async function reqFetchSp(){
   const r = await MmsSp.download(PR_SP_PATH, true);
