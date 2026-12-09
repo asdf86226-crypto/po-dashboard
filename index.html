@@ -4607,6 +4607,22 @@ function ensureSpWrite(){
   };
   return M;
 }
+/* 담당자(정민님) 회사 계정인지 확인 — 「이 브라우저에서 편집하기」는 이 계정으로 로그인했을 때만 보인다 */
+const PO_OWNER_ACCOUNTS = ['jmoh@tsbath.com'];
+let _spAcctApp = null, spOwnerState = null;   // null=아직 모름, true/false
+async function spAccountEmail(){
+  try{
+    if(!window.MmsSp) return '';
+    if(!window.msal){ try{ await MmsSp.token(false); }catch(e){} }
+    if(!window.msal) return '';
+    if(!_spAcctApp){ _spAcctApp = new msal.PublicClientApplication({ auth:{ clientId:'04714dbd-d7c3-4e27-b5e1-21ca15176c83',
+      authority:'https://login.microsoftonline.com/affff796-2619-44f3-979f-6d2852623593', redirectUri:new URL('auth.html', location.href).href },
+      cache:{ cacheLocation:'localStorage' } }); await _spAcctApp.initialize(); }
+    const a = _spAcctApp.getAllAccounts().find(x => x.tenantId === 'affff796-2619-44f3-979f-6d2852623593');
+    return a ? String(a.username || '').toLowerCase() : '';
+  }catch(e){ return ''; }
+}
+async function checkSpOwner(){ const em = await spAccountEmail(); spOwnerState = !!em && PO_OWNER_ACCOUNTS.indexOf(em) >= 0; return spOwnerState; }
 async function uploadDoc(input, file, btn){
   if(!ensureSpWrite()){ toast('mms-sharepoint.js 를 불러오지 못했습니다', 6000); return; }
   if(file.size > DOC_MAX){ toast('파일이 너무 큽니다 (100MB까지)'); return; }
@@ -7956,7 +7972,8 @@ function renderSpViewerBanner(){
          + '<button class="btn brass" id="spViewerConnect" style="padding:6px 12px; font-size:12.5px;">☁ 회사 계정으로 연결</button>'
          + (spViewerState.err ? '<span class="vb-note" style="color:#b42318">· ' + esc(spViewerState.err) + '</span>' : '');
   }
-  html += ' <a href="#" id="spViewerEdit" class="vb-note" style="margin-left:auto; font-size:11.5px;">담당자: 이 브라우저에서 편집하기</a>';
+  if(spOwnerState === true) html += ' <a href="#" id="spViewerEdit" class="vb-note" style="margin-left:auto; font-size:11.5px;">담당자: 이 브라우저에서 편집하기</a>';
+  else if(spOwnerState === null) checkSpOwner().then(ok => { if(ok) renderSpViewerBanner(); });
   b.innerHTML = html;
   b.style.display = 'flex'; b.style.flexWrap = 'wrap'; b.style.alignItems = 'center'; b.style.gap = '6px 10px';
   const c = document.getElementById('spViewerConnect');
@@ -7964,7 +7981,8 @@ function renderSpViewerBanner(){
   const e = document.getElementById('spViewerEdit');
   if(e) e.addEventListener('click', ev => {
     ev.preventDefault();
-    if(!confirm('이 브라우저를 발주현황 편집용(담당자용)으로 바꿀까요?\n\n자료는 비어 있는 상태로 열립니다. 백업 JSON을 불러와 쓰세요.\n다른 직원은 누르지 마세요.')) return;
+    if(spOwnerState !== true) return;
+    if(!confirm('이 브라우저를 발주현황 편집용(담당자용)으로 바꿀까요?\n\n쉐어포인트의 최신 자료를 받아 와서 편집합니다.')) return;
     try{ localStorage.setItem('po_dash:editor', '1'); }catch(err){}
     location.reload();
   });
@@ -7976,6 +7994,7 @@ async function openSpViewer(interactive){
     spViewerState.busy = false;
     if(!snap){ renderSpViewerBanner(); return; }
     SHARED = snap;
+    spOwnerState = null;
     await loadData();
   }catch(e){
     spViewerState.busy = false;
@@ -7990,6 +8009,14 @@ async function bootData(){
     await loadData();                 // 빈 읽기전용 화면을 먼저 그리고
     openSpViewer(false);              // 로그인 기록이 있으면 창 없이 바로 불러온다
     return;
+  }
+  // 이 브라우저에 발주 자료가 없는데 편집 표시(?edit, 편집하기)로 들어왔으면 담당자 계정인지 확인한다. 아니면 공유 보기로.
+  let hasLocal = true; try{ hasLocal = localStorage.getItem('po_dash:pos') !== null; }catch(e){}
+  if(!SHARED && !hasLocal && !(await checkSpOwner())){
+    try{ localStorage.removeItem('po_dash:editor'); }catch(e){}
+    if(/[?&]edit(=|&|$)/.test(location.search)){ location.replace(location.pathname + location.hash); return; }
+    SHARED = { __fromSp:true, __pending:true }; VIEWER = true;
+    await loadData(); openSpViewer(false); return;
   }
   await loadData();
   setTimeout(checkSpNewer, 1200);
