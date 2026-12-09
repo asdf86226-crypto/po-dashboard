@@ -2161,8 +2161,16 @@ async function syncReqQty(rows){
   if(ok) toast('요청 수량에 맞춰 ' + changes.length + '건의 발주 수량을 바꿨습니다', 5000);
   return changes.length;
 }
+// 구매요청 저장소가 회사 쉐어포인트로 옮겨지면 true (구매요청 대시보드의 SP_STORE_ON 과 같이 바꾼다)
+const PR_SP_ON = false;
+const PR_SP_PATH = '구매요청/구매요청.json';
+async function reqFetchSp(){
+  const r = await MmsSp.download(PR_SP_PATH, true);
+  const d = JSON.parse(new TextDecoder('utf-8').decode(r.bytes));
+  return { ok: true, rows: (d && Array.isArray(d.rows)) ? d.rows : [] };
+}
 async function pullPurchaseRequests(){
-  let url = reqGetUrl();
+  let url = PR_SP_ON ? 'sp' : reqGetUrl();
   if(!url){
     url = (prompt('구매요청 대시보드의 웹앱 주소(.../exec)를 붙여넣어 주세요.\n한 번만 입력하면 다음부터는 기억합니다.', '') || '').trim();
     if(!url) return;
@@ -2186,10 +2194,10 @@ async function pullPurchaseRequests(){
     if(t) toast('쉐어포인트 연결 실패 — 이번에는 재고를 갱신하지 않습니다\n' + t, 8000);
   }
   try{
-    const res = await reqFetch(url);
+    const res = PR_SP_ON ? await reqFetchSp() : await reqFetch(url);
     if(!res || !res.ok) throw new Error('응답 형식 오류');
     const rows = res.rows || [];
-    reqSetUrl(url);                                   // 성공했을 때만 주소 기억
+    if(!PR_SP_ON) reqSetUrl(url);                     // 성공했을 때만 주소 기억
 
     // ── 재고 동기화 ── (쉐어포인트 MMS 의 두 회사 재고현황 · 품목정보)
     //   stockByCode   : 품목코드 → 두 회사 재고 합계
@@ -2879,7 +2887,9 @@ function buildPoJsonForAsk(){
   pos.forEach(p => add(p, '해외', sharedStatusOf(p)[0]));
   domesticPos.forEach(p => add(p, '국내', sharedDomStatusOf(p)[0]));
   // full: 다른 직원이 이 대시보드를 열면 읽기전용으로 보여 줄 전체 자료(메모장 · 팀즈/흐름 주소는 넣지 않음)
-  return JSON.stringify({ at: isoDate(new Date()), items, full: buildSpViewerSnapshot() });
+  // poStatus: 구매요청 대시보드가 쉐어포인트에서 읽는 발주 진행 단계(구매요청에서 넘어온 건만, 금액 없음)
+  return JSON.stringify({ at: isoDate(new Date()), items, poStatus: { at: new Date().toISOString(), items: poStatusItems() },
+                          full: buildSpViewerSnapshot() });
 }
 function buildSpViewerSnapshot(){
   return { pos, domesticPos, approvalBatches, suppliers, fxRates, qualityIssues, poDocs, savedAt: spLocalChangedAt() };
