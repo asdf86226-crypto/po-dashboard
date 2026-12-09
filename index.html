@@ -1514,8 +1514,8 @@
 <script>
 // 공유용 보기 파일로 내보낸 경우, 데이터 스냅샷이 <head>에 window.__SHARED_SNAPSHOT__ 으로 주입된다.
 // 이 값이 있으면 "읽기전용 공유 열람 모드"로 동작한다(저장 없음, 편집 UI 숨김).
-const SHARED = (typeof window !== 'undefined' && window.__SHARED_SNAPSHOT__ && typeof window.__SHARED_SNAPSHOT__ === 'object') ? window.__SHARED_SNAPSHOT__ : null;
-const VIEWER = !!SHARED;
+let SHARED = (typeof window !== 'undefined' && window.__SHARED_SNAPSHOT__ && typeof window.__SHARED_SNAPSHOT__ === 'object') ? window.__SHARED_SNAPSHOT__ : null;
+let VIEWER = !!SHARED;
 
 const STAGE_LABELS = ["①요청등록","②PI수령","③선금지급완료","④CI수령","⑤잔금지급완료","⑥선적완료","⑦항구도착","⑧공장입고","⑨품질검수완료","⑩ERP입력완료"];
 let poStageFilter = null; // set by clicking a stage-distribution number on the dashboard
@@ -1632,6 +1632,7 @@ function applyViewerMode(){
       + (stamp ? '<span class="vb-note">· 데이터 기준 시점: ' + stamp + '</span>' : '');
     wrap.insertBefore(b, wrap.firstChild);
   }
+  if(SHARED && SHARED.__fromSp) renderSpViewerBanner();
 }
 
 async function loadData(){
@@ -1643,6 +1644,7 @@ async function loadData(){
     if(SHARED.fxRates) fxRates = SHARED.fxRates;
     if(typeof SHARED.memoNote === 'string') memoNote = SHARED.memoNote;
     qualityIssues  = Array.isArray(SHARED.qualityIssues)  ? SHARED.qualityIssues  : [];
+    if(Array.isArray(SHARED.poDocs)) poDocs = SHARED.poDocs;
     hasStorage = false; // 저장 함수들은 모두 no-op
     document.getElementById('fxKrw').value = fxRates.krw;
     document.getElementById('fxCny').value = fxRates.cny;
@@ -2830,7 +2832,11 @@ function buildPoJsonForAsk(){
     eta: p.warehousePlanned || p.etaDate || p.etaPlanned || p.dueDate || '', wh: p.warehouseDate || '', status });
   pos.forEach(p => add(p, '해외', sharedStatusOf(p)[0]));
   domesticPos.forEach(p => add(p, '국내', sharedDomStatusOf(p)[0]));
-  return JSON.stringify({ at: isoDate(new Date()), items });
+  // full: 다른 직원이 이 대시보드를 열면 읽기전용으로 보여 줄 전체 자료(메모장 · 팀즈/흐름 주소는 넣지 않음)
+  return JSON.stringify({ at: isoDate(new Date()), items, full: buildSpViewerSnapshot() });
+}
+function buildSpViewerSnapshot(){
+  return { pos, domesticPos, approvalBatches, suppliers, fxRates, qualityIssues, poDocs };
 }
 // 월별비용(해외 발주만) → 팀즈 메시지용 HTML (팀즈는 인라인 스타일을 지우므로 표 · 굵게 · 이모지만 쓴다)
 function buildMonthCostTeamsHtml(){
@@ -7674,7 +7680,93 @@ document.querySelectorAll('.dhl-copy-btn').forEach(btn=>{
   });
 });
 
-loadData();
+/* ===================== 쉐어포인트 공유 보기 =====================
+ * 발주 자료는 담당자(오정민) 브라우저에만 저장된다. 담당자 대시보드가 저장할 때마다 자동 보내기 흐름으로
+ * 쉐어포인트 TDC › MMS › 오정민매니저 › 발주현황 › 발주현황.json 에 전체 자료(full)를 함께 올린다.
+ * 이 브라우저에 발주 자료가 없으면(다른 직원) 그 파일을 회사 계정으로 읽어 읽기전용으로 보여 준다.
+ * 담당자가 새 브라우저에서 편집하려면 배너의 「담당자: 이 브라우저에서 편집하기」를 누른다(po_dash:editor=1). */
+const SP_PO_PATHS = ['오정민매니저/발주현황/발주현황.json', '발주현황/발주현황.json'];
+let spViewerState = { busy:false, err:'' };
+function useSpViewer(){
+  if(SHARED) return false;
+  try{
+    if(/[?&]edit(=|&|$)/.test(location.search)) return false;
+    if(localStorage.getItem('po_dash:editor') === '1') return false;
+    if(localStorage.getItem('po_dash:pos') !== null) return false;   // 이 브라우저에 발주 자료가 있으면 담당자
+  }catch(e){ return false; }
+  return true;
+}
+async function loadSpSnapshot(interactive){
+  if(!window.MmsSp) throw new Error('mms-sharepoint.js 를 불러오지 못했습니다');
+  if(!interactive && !(await MmsSp.signedIn())) return null;
+  let last = null;
+  for(const path of SP_PO_PATHS){
+    try{
+      const r = await MmsSp.download(path, interactive);
+      const j = JSON.parse(new TextDecoder('utf-8').decode(r.bytes));
+      if(!j || !j.full) throw new Error('담당자가 아직 새 방식으로 자료를 올리지 않았습니다. 담당자 대시보드를 한 번 열면 올라갑니다.');
+      const snap = Object.assign({}, j.full);
+      snap.__fromSp = true;
+      snap.__sharedAt = (r.meta && r.meta.lastModifiedDateTime) || j.at || '';
+      return snap;
+    }catch(e){ last = e; if(e && e.status === 404) continue; throw e; }
+  }
+  throw last || new Error('발주현황 파일을 찾지 못했습니다');
+}
+function renderSpViewerBanner(){
+  const b = document.getElementById('viewerBanner'); if(!b) return;
+  const esc = t => String(t==null?'':t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+  const ready = SHARED && !SHARED.__pending;
+  const stamp = ready && SHARED.__sharedAt ? new Date(SHARED.__sharedAt).toLocaleString('ko-KR') : '';
+  let html = '<span class="vb-tag">공유 보기</span>';
+  if(ready){
+    html += '<span>담당자(오정민)가 올린 발주현황을 <b>읽기전용</b>으로 보여 줍니다. 추가·수정·삭제는 되지 않습니다.</span>'
+         + (stamp ? '<span class="vb-note">· 기준 시점: ' + esc(stamp) + '</span>' : '');
+  }else if(spViewerState.busy){
+    html += '<span>쉐어포인트에서 발주현황을 불러오는 중입니다…</span>';
+  }else{
+    html += '<span>발주현황은 회사 계정으로 쉐어포인트 자료를 불러와 보여 줍니다.</span> '
+         + '<button class="btn brass" id="spViewerConnect" style="padding:6px 12px; font-size:12.5px;">☁ 회사 계정으로 연결</button>'
+         + (spViewerState.err ? '<span class="vb-note" style="color:#b42318">· ' + esc(spViewerState.err) + '</span>' : '');
+  }
+  html += ' <a href="#" id="spViewerEdit" class="vb-note" style="margin-left:auto; font-size:11.5px;">담당자: 이 브라우저에서 편집하기</a>';
+  b.innerHTML = html;
+  b.style.display = 'flex'; b.style.flexWrap = 'wrap'; b.style.alignItems = 'center'; b.style.gap = '6px 10px';
+  const c = document.getElementById('spViewerConnect');
+  if(c) c.addEventListener('click', () => openSpViewer(true));
+  const e = document.getElementById('spViewerEdit');
+  if(e) e.addEventListener('click', ev => {
+    ev.preventDefault();
+    if(!confirm('이 브라우저를 발주현황 편집용(담당자용)으로 바꿀까요?\n\n자료는 비어 있는 상태로 열립니다. 백업 JSON을 불러와 쓰세요.\n다른 직원은 누르지 마세요.')) return;
+    try{ localStorage.setItem('po_dash:editor', '1'); }catch(err){}
+    location.reload();
+  });
+}
+async function openSpViewer(interactive){
+  spViewerState.busy = true; spViewerState.err = ''; renderSpViewerBanner();
+  try{
+    const snap = await loadSpSnapshot(interactive);
+    spViewerState.busy = false;
+    if(!snap){ renderSpViewerBanner(); return; }
+    SHARED = snap;
+    await loadData();
+  }catch(e){
+    spViewerState.busy = false;
+    spViewerState.err = interactive ? ((window.MmsSp && MmsSp.errorText(e)) || '') : '';
+    if(e && e.status === 403) spViewerState.err = 'TDC 쉐어포인트를 열 권한이 없습니다. 담당자에게 권한을 요청해 주세요.';
+    renderSpViewerBanner();
+  }
+}
+async function bootData(){
+  if(useSpViewer()){
+    SHARED = { __fromSp:true, __pending:true }; VIEWER = true;
+    await loadData();                 // 빈 읽기전용 화면을 먼저 그리고
+    openSpViewer(false);              // 로그인 기록이 있으면 창 없이 바로 불러온다
+    return;
+  }
+  loadData();
+}
+bootData();
 </script>
 </body>
 </html>
