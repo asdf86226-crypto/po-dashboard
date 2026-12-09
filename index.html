@@ -1791,7 +1791,7 @@ let _poStatusTimer = null, _poStatusSent = '';
 function pushPoStatusSoon(){ clearTimeout(_poStatusTimer); _poStatusTimer = setTimeout(pushPoStatus, 4000); }
 async function pushPoStatus(){
   const url = reqGetUrl();
-  if(!url) return;                                   // 구매요청 대시보드 주소를 아직 모르면 보내지 않는다
+  if(!url || PO_RETIRED) return;                     // 구매요청 대시보드 주소를 아직 모르면 보내지 않는다
   const items = poStatusItems();
   const sig = JSON.stringify(items);
   if(sig === _poStatusSent) return;
@@ -2332,7 +2332,9 @@ function renderMemoPreview(){
 }
 
 async function exportData(){
-  const payload = {exportedAt: new Date().toISOString(), pos, domesticPos, approvalBatches, suppliers, fxRates, memoNote, qualityIssues, poDocs};
+  const payload = {exportedAt: new Date().toISOString(), pos, domesticPos, approvalBatches, suppliers, fxRates, memoNote, qualityIssues, poDocs,
+                   // 다른 브라우저(포털)로 옮길 때 주소를 다시 넣지 않도록 연결 설정도 함께 담는다
+                   settings: { autoSnapUrl, teamsWebhookUrl, sharedFileUrl, reqUrl: reqGetUrl() }};
   try{ payload.qualityImages = await qiAllImages(); }catch(e){ console.warn('[입고 문제] 사진을 백업에 넣지 못했습니다', e); }
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2345,6 +2347,34 @@ async function exportData(){
   a.remove();
   URL.revokeObjectURL(url);
   toast('백업 파일을 내려받았습니다');
+  if(!PO_RETIRED && /github\.io$/i.test(location.hostname)){
+    setTimeout(() => {
+      if(!confirm('이 자료를 통합 포털로 옮기는 중인가요?\n\n[확인]을 누르면 이 화면(GitHub)은 더 이상 쉐어포인트·구매요청으로 자동 보내지 않습니다.\n자료는 이 화면에 그대로 남지만, 앞으로는 포털에서 작업하세요.\n\n그냥 백업만 한 거라면 [취소]를 누르세요.')) return;
+      try{ localStorage.setItem('po_dash:retired', '1'); }catch(e){}
+      PO_RETIRED = true; clearTimeout(_autoSnapTimer); clearTimeout(_poStatusTimer); renderRetiredBanner();
+    }, 300);
+  }
+}
+/* 포털로 옮긴 뒤의 예전 화면(GitHub): 옛 자료가 공유 자료를 덮어쓰지 않도록 자동 보내기를 멈춘다 */
+let PO_RETIRED = false;
+try{ PO_RETIRED = localStorage.getItem('po_dash:retired') === '1'; }catch(e){}
+function renderRetiredBanner(){
+  if(!PO_RETIRED || document.getElementById('retiredBanner')) return;
+  const wrap = document.querySelector('.wrap'); if(!wrap) return;
+  const b = document.createElement('div');
+  b.id = 'retiredBanner'; b.className = 'view-banner';
+  b.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; border-color:#d97706; background:#fff7ed';
+  b.innerHTML = '<span class="vb-tag" style="background:#d97706">옮김</span>'
+    + '<span>이 화면의 자료는 <b>통합 포털로 옮겼습니다.</b> 여기서 고쳐도 다른 사람에게 공유되지 않으니 포털에서 작업하세요.</span>'
+    + '<a class="vb-note" style="margin-left:auto" href="https://taesung-board.tail74230a.ts.net/portal/index.html">포털 열기</a>'
+    + '<a href="#" class="vb-note" id="retiredUndo" style="font-size:11.5px">다시 이 화면을 쓰기</a>';
+  wrap.insertBefore(b, wrap.firstChild);
+  document.getElementById('retiredUndo').addEventListener('click', ev => {
+    ev.preventDefault();
+    if(!confirm('이 화면에서 다시 작업할까요? 포털과 자료가 갈라질 수 있습니다.')) return;
+    try{ localStorage.removeItem('po_dash:retired'); }catch(e){}
+    location.reload();
+  });
 }
 
 function importData(file){
@@ -2355,6 +2385,15 @@ function importData(file){
       if(!Array.isArray(payload.pos) || !Array.isArray(payload.suppliers)){
         throw new Error('형식이 올바르지 않습니다');
       }
+      const st = payload.settings && typeof payload.settings === 'object' ? payload.settings : null;
+      if(st){   // 연결 주소는 이 브라우저에 아직 없을 때만 채운다
+        if(st.autoSnapUrl && !autoSnapUrl){ autoSnapUrl = st.autoSnapUrl; if(hasStorage) window.storage.set('autoSnapUrl', autoSnapUrl, false).catch(()=>{}); }
+        if(st.teamsWebhookUrl && !teamsWebhookUrl){ teamsWebhookUrl = st.teamsWebhookUrl; if(hasStorage) window.storage.set('teamsWebhookUrl', teamsWebhookUrl, false).catch(()=>{}); }
+        if(st.sharedFileUrl && !sharedFileUrl){ sharedFileUrl = st.sharedFileUrl; if(hasStorage) window.storage.set('sharedFileUrl', sharedFileUrl, false).catch(()=>{}); }
+        if(st.reqUrl && !reqGetUrl()) reqSetUrl(st.reqUrl);
+      }
+      try{ localStorage.removeItem('po_dash:retired'); }catch(e){}
+      PO_RETIRED = false;
       pos = payload.pos;
       domesticPos = Array.isArray(payload.domesticPos) ? payload.domesticPos : [];
       approvalBatches = Array.isArray(payload.approvalBatches) ? payload.approvalBatches : [];
@@ -2795,7 +2834,7 @@ function autoSnapSoon(force){
   clearTimeout(_autoSnapTimer); _autoSnapTimer = setTimeout(pushAutoSnap, 8000);
 }
 async function pushAutoSnap(){
-  if(VIEWER || !autoSnapUrl) return;
+  if(VIEWER || !autoSnapUrl || PO_RETIRED) return;
   const body = { teamsHtml: buildTeamsHtml(), sharedHtml: buildSharedProgressHtml(), monthCostHtml: buildMonthCostTeamsHtml(),
                  poJson: buildPoJsonForAsk() };
   // 시각 문구는 비교에서 빼야 '내용이 같으면 안 보냄'이 된다
@@ -7767,6 +7806,7 @@ async function bootData(){
   loadData();
 }
 bootData();
+renderRetiredBanner();
 </script>
 </body>
 </html>
