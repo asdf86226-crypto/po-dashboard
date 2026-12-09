@@ -2347,9 +2347,10 @@ async function exportData(){
   a.remove();
   URL.revokeObjectURL(url);
   toast('백업 파일을 내려받았습니다');
-  if(!PO_RETIRED && /github\.io$/i.test(location.hostname)){
+  if(!PO_RETIRED && !VIEWER){
+    const there = ON_GITHUB ? '통합 포털' : 'GitHub 화면', here = ON_GITHUB ? 'GitHub 화면' : '포털 화면';
     setTimeout(() => {
-      if(!confirm('이 자료를 통합 포털로 옮기는 중인가요?\n\n[확인]을 누르면 이 화면(GitHub)은 더 이상 쉐어포인트·구매요청으로 자동 보내지 않습니다.\n자료는 이 화면에 그대로 남지만, 앞으로는 포털에서 작업하세요.\n\n그냥 백업만 한 거라면 [취소]를 누르세요.')) return;
+      if(!confirm('이 자료를 ' + there + '(으)로 옮기는 중인가요?\n\n[확인]을 누르면 이 ' + here + '은 더 이상 쉐어포인트·구매요청으로 자동 보내지 않습니다.\n자료는 여기에 그대로 남지만, 앞으로는 ' + there + '에서 작업하세요.\n\n그냥 백업만 한 거라면 [취소]를 누르세요.')) return;
       try{ localStorage.setItem('po_dash:retired', '1'); }catch(e){}
       PO_RETIRED = true; clearTimeout(_autoSnapTimer); clearTimeout(_poStatusTimer); renderRetiredBanner();
     }, 300);
@@ -2357,6 +2358,9 @@ async function exportData(){
 }
 /* 포털로 옮긴 뒤의 예전 화면(GitHub): 옛 자료가 공유 자료를 덮어쓰지 않도록 자동 보내기를 멈춘다 */
 let PO_RETIRED = false;
+const ON_GITHUB = /github\.io$/i.test(location.hostname);
+const PORTAL_PO_URL = 'https://taesung-board.tail74230a.ts.net/portal/index.html';
+const GITHUB_PO_URL = 'https://asdf86226-crypto.github.io/po-dashboard/';
 try{ PO_RETIRED = localStorage.getItem('po_dash:retired') === '1'; }catch(e){}
 function renderRetiredBanner(){
   if(!PO_RETIRED || document.getElementById('retiredBanner')) return;
@@ -2365,8 +2369,8 @@ function renderRetiredBanner(){
   b.id = 'retiredBanner'; b.className = 'view-banner';
   b.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; border-color:#d97706; background:#fff7ed';
   b.innerHTML = '<span class="vb-tag" style="background:#d97706">옮김</span>'
-    + '<span>이 화면의 자료는 <b>통합 포털로 옮겼습니다.</b> 여기서 고쳐도 다른 사람에게 공유되지 않으니 포털에서 작업하세요.</span>'
-    + '<a class="vb-note" style="margin-left:auto" href="https://taesung-board.tail74230a.ts.net/portal/index.html">포털 열기</a>'
+    + '<span>이 화면의 자료는 <b>' + (ON_GITHUB ? '통합 포털' : 'GitHub 화면') + '(으)로 옮겼습니다.</b> 여기서 고쳐도 다른 사람에게 공유되지 않으니 그곳에서 작업하세요.</span>'
+    + '<a class="vb-note" style="margin-left:auto" target="_top" href="' + (ON_GITHUB ? PORTAL_PO_URL : GITHUB_PO_URL) + '">' + (ON_GITHUB ? '포털 열기' : 'GitHub 화면 열기') + '</a>'
     + '<a href="#" class="vb-note" id="retiredUndo" style="font-size:11.5px">다시 이 화면을 쓰기</a>';
   wrap.insertBefore(b, wrap.firstChild);
   document.getElementById('retiredUndo').addEventListener('click', ev => {
