@@ -8025,5 +8025,59 @@ async function bootData(){
 bootData();
 renderRetiredBanner();
 </script>
+<!-- ── 공통 줄 (포털 모든 대시보드 맨 위와 같은 모양, 2026-12-10) ──
+     ☁ MMS › 담당자 › 대시보드 | 상태 | [📤 올리기] [↻ 다시 받기]
+     포털 common/mms-store.js 의 줄과 같은 모양. 이 대시보드는 자기 상태 표시(spTop 등)를 이 줄 안으로 옮겨 쓴다. -->
+<style>
+  .mms-bar{position:relative;z-index:50;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;padding:5px 12px;
+    font:12.5px/1.4 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;background:#eef4fb;color:#1d3b5c;border-bottom:1px solid #c8d9ec;box-sizing:border-box}
+  .mms-bar *{box-sizing:border-box}
+  .mms-bar b{font-weight:600}
+  .mms-bar .mms-loc{white-space:nowrap}
+  .mms-bar .mms-t{flex:1;min-width:180px;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+  .mms-bar .mms-t > *{margin:0 !important;padding:0 !important;justify-content:flex-start !important;text-align:left !important;
+    font-size:inherit !important;color:inherit;background:none;border:0;line-height:inherit}
+  .mms-bar.drag{outline:2px dashed #2f6db3;outline-offset:-3px;background:#e2eefb}
+  .mms-bar > button{font:inherit;padding:2px 10px;border-radius:6px;border:1px solid #7fa3c9;background:#fff;color:#1d3b5c;cursor:pointer;white-space:nowrap}
+  .mms-bar > button:disabled{opacity:.55;cursor:default}
+  .mms-bar > .mms-up{background:#1d5fa8;border-color:#1d5fa8;color:#fff}
+  @media print{.mms-bar{display:none}}
+</style>
+<script>
+/* mmsCommonBar({ loc:'오정민매니저 › 판매현황', move:['spTop'], onReload, upload:{label, accept, onFile(file)}, canUpload:()=>Promise<boolean> }) */
+function mmsCommonBar(opt){
+  const bar = document.createElement('div'); bar.className = 'mms-bar';
+  const loc = document.createElement('span'); loc.className = 'mms-loc'; loc.innerHTML = '☁ <b>MMS</b> › ' + opt.loc;
+  const t = document.createElement('span'); t.className = 'mms-t';
+  bar.append(loc, t);
+  (opt.move || []).forEach(id => { const el = document.getElementById(id); if (el) t.appendChild(el); });
+  let up = null, file = null;
+  if (opt.upload) {
+    up = document.createElement('button'); up.type = 'button'; up.className = 'mms-up'; up.hidden = true;
+    up.textContent = '📤 ' + (opt.upload.label || '엑셀 올리기'); up.title = opt.upload.title || '';
+    file = document.createElement('input'); file.type = 'file'; file.hidden = true; file.accept = opt.upload.accept || '.xlsx';
+    const go = async f => { if (!f) return; up.disabled = true; try { await opt.upload.onFile(f); } finally { up.disabled = false; } };
+    up.onclick = () => file.click();
+    file.onchange = () => { const f = file.files && file.files[0]; file.value = ''; go(f); };
+    bar.addEventListener('dragover', e => { if (up.hidden) return; e.preventDefault(); bar.classList.add('drag'); });
+    bar.addEventListener('dragleave', () => bar.classList.remove('drag'));
+    bar.addEventListener('drop', e => { bar.classList.remove('drag'); if (up.hidden) return; e.preventDefault(); go(e.dataTransfer.files && e.dataTransfer.files[0]); });
+    bar.append(up, file);
+    const check = () => Promise.resolve(opt.canUpload ? opt.canUpload() : true).then(ok => { up.hidden = !ok; }).catch(() => {});
+    check(); bar._checkUpload = check;
+  }
+  if (opt.onReload) {
+    const re = document.createElement('button'); re.type = 'button'; re.textContent = '↻ 다시 받기';
+    re.title = '쉐어포인트의 최신 자료를 다시 받습니다';
+    re.onclick = () => opt.onReload();
+    bar.append(re);
+  }
+  document.body.insertBefore(bar, document.body.firstChild);
+  return bar;
+}
+</script>
+<script>
+mmsCommonBar({ loc:'오정민매니저 › 발주현황', move:['spTop'], onReload:()=>location.reload() });
+</script>
 </body>
 </html>
