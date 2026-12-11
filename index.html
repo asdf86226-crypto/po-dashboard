@@ -3438,9 +3438,12 @@ function computeStageIndex(po){
   //  아예 안 세면 ERP입력까지 끝나도 "품질검수완료"에서 멈춘다)
   const balanceDone = isBalanceDone(po) || (isDepositFull(po) && isDepositDone(po) && !!po.ciDate);
   const milestones = [po.piDate, isDepositDone(po), po.ciDate, balanceDone, po.shipDate, po.etaDate, po.warehouseDate, po.qcDate, po.erpDate];
-  let count = 0;
-  milestones.forEach(m=>{ if(m) count++; });
-  return count; // 0..9 -> index into STAGE_LABELS
+  // 2026-12-11: 채워진 칸 '개수'로 세면, 잔금은 안 냈는데 선적일이 있는 건이 '⑤잔금지급완료'로 잘못 보였다.
+  // → 실제로 끝난 가장 뒤 단계로 보여 준다(예: 선적일 있으면 '⑥선적완료', 잔금은 옆 칸 '지급필요'로 따로 보임).
+  //   단, 빠진 단계가 하나라도 있으면 '⑩ERP입력완료(완료)'로는 치지 않는다.
+  let last = 0, all = true;
+  milestones.forEach((m, i)=>{ if(m) last = i + 1; else all = false; });
+  return (last === 9 && !all) ? 8 : last; // 0..9 -> index into STAGE_LABELS
 }
 function supplierById(id){ return suppliers.find(s=>s.id===id); }
 function supplierByName(name){ return suppliers.find(s=>s.name===name); }
