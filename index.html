@@ -4482,7 +4482,7 @@ function openPoPanel(id){
   });
   document.getElementById('poPanelTitle').textContent = id ? '발주 수정' : '새 발주 등록';
   document.getElementById('poDeleteLink').style.display = id ? 'block' : 'none';
-  document.getElementById('poDuplicateBtn').style.display = id ? 'inline-block' : 'none';
+  document.getElementById('poDuplicateBtn').style.display = 'none';   // 2026-12-11 정민님 결정: 분할 입고 복제 버튼 없앰(해외는 잔량 건 만들기, 국내는 자동 '입고 300/500')
   { const rb = document.getElementById('poRemainBtn'), rp = id ? pos.find(x => x.id === id) : null, rq = rp ? remainInfo(rp) : null;
     rb.style.display = rq && rq.remain > 0 && !rq.pending ? 'inline-block' : 'none';
     if(rq) rb.textContent = '➕ 잔량 건 만들기 (' + rq.remain.toLocaleString() + '개)'; }
@@ -6121,7 +6121,7 @@ function openDomPanel(id){
   ['depositShared','balanceShared','warehouseShared'].forEach(name=>{ domForm.elements[name].value = ''; });
   document.getElementById('domPanelTitle').textContent = id ? '국내발주 수정' : '새 국내발주 등록';
   document.getElementById('domDeleteLink').style.display = id ? 'block' : 'none';
-  document.getElementById('domDuplicateBtn').style.display = id ? 'inline-block' : 'none';
+  document.getElementById('domDuplicateBtn').style.display = 'none';   // 2026-12-11 정민님 결정: 분할 입고 복제 버튼 없앰(해외는 잔량 건 만들기, 국내는 자동 '입고 300/500')
   if(id){
     const po = domesticPos.find(p=>p.id===id);
     Object.keys(po).forEach(k=>{
