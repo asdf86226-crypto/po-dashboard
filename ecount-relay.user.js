@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         발주현황 대시보드 — ECOUNT 자동입력 중계
 // @namespace    https://asdf86226-crypto.github.io/po-dashboard/
-// @version      1.0.6
+// @version      1.0.7
 // @description  이카운트 발주서·구매·판매 입력을 사용자 브라우저에서 직접 처리(사용자 공인 IP로 호출됨). 발주현황 대시보드(GitHub·통합 포털)에서만 작동.
 // @author       Flowtech
 // @match        *://asdf86226-crypto.github.io/po-dashboard*
@@ -23,6 +23,8 @@
 // @connect      oapicc.ecount.com
 // @connect      oapicd.ecount.com
 // @connect      oapi.ecount.com
+// @connect      sboapi.ecount.com
+// @connect      ecount.com
 // @run-at       document-end
 // @updateURL    https://asdf86226-crypto.github.io/po-dashboard/ecount-relay.user.js
 // @downloadURL  https://asdf86226-crypto.github.io/po-dashboard/ecount-relay.user.js
@@ -70,7 +72,7 @@
           comCode: ask('태성정밀 COM_CODE', t.comCode || '76811'),
           userId:  ask('태성정밀 USER_ID',   t.userId  || 'JMOH'),
           apiKey:  ask('태성정밀 API_CERT_KEY', t.apiKey || ''),
-          zone:    ask('태성정밀 ZONE (예: CC)',  t.zone   || 'CC'),
+          zone:    ask('태성정밀 ZONE (예: DC)',  t.zone   || 'DC'),
           empCd:   empT,
           ioType:  ioT,
           isTest,
@@ -126,12 +128,31 @@
     const creds = getCreds();
     if (!creds || !creds[company]) throw new Error('ECOUNT 자격이 없습니다 — Tampermonkey 메뉴 → "ECOUNT 자격 설정"');
     const c = creds[company];
-    const url = hostFor(c) + '/OAPI/V2/OAPILogin';
-    const res = await gmFetch(url, {
-      COM_CODE: c.comCode, USER_ID: c.userId,
-      API_CERT_KEY: c.apiKey, LAN_TYPE: 'ko-KR', ZONE: c.zone,
-    });
-    const sid = res.json && res.json.Data && res.json.Data.Datas && res.json.Data.Datas.SESSION_ID;
+    async function tryLogin() {
+      const res = await gmFetch(hostFor(c) + '/OAPI/V2/OAPILogin', {
+        COM_CODE: c.comCode, USER_ID: c.userId,
+        API_CERT_KEY: c.apiKey, LAN_TYPE: 'ko-KR', ZONE: c.zone,
+      });
+      const sid = res.json && res.json.Data && res.json.Data.Datas && res.json.Data.Datas.SESSION_ID;
+      return { res: res, sid: sid };
+    }
+    let r;
+    try { r = await tryLogin(); } catch (e) { r = { res: { body: String(e && e.message || e) }, sid: null }; }
+    if (!r.sid) {
+      // 이카운트가 회사 서버(ZONE)를 옮기면 예전 ZONE으로는 로그인이 안 됨 → Zone API로 다시 조회해 저장 후 한 번 더
+      // (2026-12-14 태성정밀 76811 이 CC → DC 로 옮겨짐)
+      const zr = await gmFetch('https://' + (c.isTest ? 'sboapi' : 'oapi') + '.ecount.com/OAPI/V2/Zone', { COM_CODE: c.comCode });
+      const nz = zr.json && zr.json.Data && zr.json.Data.ZONE;
+      if (nz && String(nz).toUpperCase() !== String(c.zone || '').toUpperCase()) {
+        const old = c.zone;
+        c.zone = String(nz).toUpperCase();
+        creds[company] = c; setCreds(creds);
+        console.info('[ecount-relay] ' + company + ' ZONE ' + old + ' → ' + c.zone + ' 로 바뀌어 저장했습니다');
+        r = await tryLogin();
+      }
+    }
+    const sid = r.sid;
+    const res = r.res;
     if (!sid) throw new Error('[' + company + '] 로그인 실패: ' + (res.body || '').slice(0, 500));
     sessionCache[company] = { sid: sid, exp: now + 10 * 60 * 1000 };
     return sid;
