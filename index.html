@@ -2833,15 +2833,24 @@ function buildTeamsHtml(){
  * 회사 쉐어포인트에 파일로 덮어쓴다. 예약 흐름이 그 파일을 읽어 보낸다.
  *   화·금 09:00  팀즈 채널  ← 팀즈요약.html (📤 팀즈로 보내기와 같은 내용)
  *   월   09:00  정향미 매니저님 팀즈 채팅 ← 월별비용.html
+ * 2026-12-17: 두 파일은 담당자 계정이면 대시보드가 직접 TDC › MMS › 오정민매니저 › 발주현황 › 자동보내기 에 쓴다
+ *   (예약 흐름도 그 위치를 읽음). 예전 개인 OneDrive 자동보내기 사본은 저장 흐름이 계속 쓰면 그냥 남는다.
  * 내용이 바뀌지 않았으면 다시 보내지 않는다. */
+const PO_SEND_DIR = '오정민매니저/발주현황/자동보내기';
+async function writeSendFilesToSp(body){
+  const t = await poTok(false); if(!t) throw new Error('로그인 필요');
+  const ty = 'text/html; charset=utf-8';
+  await poWrite(await poSpUrl(PO_SEND_DIR + '/팀즈요약.html', t), t, body.teamsHtml, undefined, ty);
+  await poWrite(await poSpUrl(PO_SEND_DIR + '/월별비용.html', t), t, body.monthCostHtml, undefined, ty);
+}
 let _autoSnapTimer = null, _autoSnapSent = '', _autoSnapErr = '';
 function autoSnapSoon(force){
-  if(VIEWER || !autoSnapUrl) return;
+  if(VIEWER || (!autoSnapUrl && !SP_MASTER)) return;
   if(force) _autoSnapSent = '';
   clearTimeout(_autoSnapTimer); _autoSnapTimer = setTimeout(pushAutoSnap, 8000);
 }
 async function pushAutoSnap(){
-  if(VIEWER || !autoSnapUrl || PO_RETIRED) return;
+  if(VIEWER || PO_RETIRED || (!autoSnapUrl && !SP_MASTER)) return;
   const body = { teamsHtml: buildTeamsHtml(), sharedHtml: buildSharedProgressHtml(), monthCostHtml: buildMonthCostTeamsHtml(),
                  poJson: buildPoJsonForAsk() };
   // 시각 문구는 비교에서 빼야 '내용이 같으면 안 보냄'이 된다
@@ -2849,9 +2858,15 @@ async function pushAutoSnap(){
   if(sig === _autoSnapSent) return;
   const d = new Date(), p2 = n => String(n).padStart(2,'0');
   body.updatedAt = d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes());
+  let spOk = !SP_MASTER;
+  if(SP_MASTER){
+    try{ await writeSendFilesToSp(body); spOk = true; console.log('[자동 보내기] 쉐어포인트 팀즈요약·월별비용 저장', body.updatedAt); }
+    catch(e){ _autoSnapErr = '쉐어포인트 ' + ((e && e.message) || '오류'); console.warn('[자동 보내기] 쉐어포인트 파일 저장 실패:', e && e.message); }
+  }
+  if(!autoSnapUrl){ if(spOk) _autoSnapSent = sig; return; }
   try{
     const r = await fetch(autoSnapUrl, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-    if(r.ok || r.status===202){ _autoSnapSent = sig; _autoSnapErr = '';
+    if(r.ok || r.status===202){ if(spOk){ _autoSnapSent = sig; _autoSnapErr = ''; }
       try{ const sa = JSON.parse(body.poJson).full.savedAt; if(sa) localStorage.setItem('po_dash:pushedAt', sa); }catch(e){} console.log('[자동 보내기] 최신 내용 저장', body.updatedAt); }
     else{
       let t = ''; try{ t = (await r.text()).slice(0, 300); }catch(e){}
