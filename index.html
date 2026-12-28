@@ -2077,19 +2077,28 @@ const STOCK_SIG_KEY = 'po_dash:stockSig';
 // 제목줄 오른쪽 아래 연결 상태 — 구매요청 대시보드와 같은 내용.
 // 재고 기준 시각은 여기서 직접 확인하고, 품목 수 · BOM 은 같은 주소의 구매요청 대시보드가 계산해 둔 값을 읽는다.
 const SP_LINE_KEY = 'po_dash:spLine';
-function renderSpTop(state, stockAt){
+/* 회사별 자료 기준 시각(2026-12-28): 회사마다 가장 오래된 파일 시각 = 모두 반영된 시각. 맨 위 공통 줄이 그린다 */
+function mmsAsofItems(list){
+  const by = {}, now = Date.now();
+  for(const x of list){ const t = Date.parse(x.meta && x.meta.lastModifiedDateTime); if(!isFinite(t)) continue;
+    if(!by[x.co] || t < by[x.co].t) by[x.co] = { label:x.co, t, kind:'auto', got:now }; }
+  return ['태성정밀','플로우텍'].map(c => by[c]).filter(Boolean);
+}
+function mmsAsofShow(items){ window.__mmsAsof = items || []; if(window.mmsAsof) window.mmsAsof(); }
+function renderSpTop(state, stockAt, asof){
   const el = document.getElementById('spTop'); if(!el || VIEWER) return;
   let v = null; try{ v = JSON.parse(localStorage.getItem(SP_LINE_KEY) || 'null'); }catch(e){}
-  if(state){ v = { state, stockAt: stockAt || (v && v.stockAt) || '' }; try{ localStorage.setItem(SP_LINE_KEY, JSON.stringify(v)); }catch(e){} }
+  if(state){ v = { state, stockAt: stockAt || (v && v.stockAt) || '', asof: asof || (v && v.asof) || null }; try{ localStorage.setItem(SP_LINE_KEY, JSON.stringify(v)); }catch(e){} }
   if(!window.MmsSp){ el.className = 'sp-top'; el.innerHTML = '<span class="dot"></span>이 파일에서는 쉐어포인트에 연결할 수 없습니다'; return; }
   if(!v){ el.className = 'sp-top'; el.innerHTML = '<span class="dot"></span>쉐어포인트(MMS) 확인 중…'; return; }
+  mmsAsofShow(v.state === 'off' ? [] : v.asof);
   if(v.state === 'off'){
     el.className = 'sp-top off';
     el.innerHTML = '<span class="dot"></span><b>연결 안 됨</b> · 📥 구매요청 및 재고 가져오기를 누르면 회사 계정으로 연결합니다';
     return;
   }
   let erp = null; try{ erp = JSON.parse(localStorage.getItem('erp_dataset_v1') || 'null'); }catch(e){}
-  const parts = ['✅ 재고 ' + (v.stockAt || '–') + ' 기준 (불량창고 제외)'];
+  const parts = [v.asof && v.asof.length ? '재고는 불량창고 제외' : '✅ 재고 ' + (v.stockAt || '–') + ' 기준 (불량창고 제외)'];
   if(erp && erp.n) parts.push('품목 ' + Number(erp.n).toLocaleString() + '개');
   if(erp && erp.src === 'sp') parts.push('판매 최근 12개월');
   if(erp && erp.bomNote) parts.push(erp.bomNote);
@@ -2109,12 +2118,12 @@ async function autoStockSync(){
   stockAutoBusy = true; stockAutoAt = Date.now();
   try{
     if(!(await MmsSp.signedIn())){ renderSpTop('off'); return; }
-    const metas = [];
+    const metas = [], asof = [];
     for(const company of MmsSp.COMPANIES){
-      try{ metas.push((await stockReport(company)).meta); }
+      try{ const m = (await stockReport(company)).meta; metas.push(m); asof.push({ co:company, meta:m }); }
       catch(e){ if(e.status !== 404) throw e; }   // 한 회사 파일이 없어도 나머지로 판단
     }
-    renderSpTop('on', spStamp(metas));
+    renderSpTop('on', spStamp(metas), mmsAsofItems(asof));
     const sig = metas.map(m => m.eTag).join('|');
     let last = ''; try{ last = localStorage.getItem(STOCK_SIG_KEY) || ''; }catch(e){}
     // 재고를 한 번도 못 받은 발주(새로 등록한 건 등)가 있으면 파일이 그대로여도 받는다
@@ -2189,8 +2198,8 @@ async function pullPurchaseRequests(){
   // 못 받으면 재고는 손대지 않고(지난 값 유지) 구매요청만 가져온다.
   let spReady = false;
   try{ if(!window.MmsSp) throw new Error('mms-sharepoint.js 를 불러오지 못했습니다'); await MmsSp.token(true); spReady = true;
-       (async () => { try{ const m = []; for(const c of MmsSp.COMPANIES) m.push((await stockReport(c)).meta);
-                            renderSpTop('on', spStamp(m)); }catch(e){} })(); }
+       (async () => { try{ const m = []; for(const c of MmsSp.COMPANIES) m.push({ co:c, meta:(await stockReport(c)).meta });
+                            renderSpTop('on', spStamp(m.map(x => x.meta)), mmsAsofItems(m)); }catch(e){} })(); }
   catch(e){
     const t = window.MmsSp ? MmsSp.errorText(e) : e.message;
     console.warn('[재고] 쉐어포인트 로그인 실패 — 재고는 갱신하지 않습니다:', e);
@@ -8213,6 +8222,7 @@ function renderSpViewerBanner(){
   const esc = t => String(t==null?'':t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
   const ready = SHARED && !SHARED.__pending;
   const stamp = ready && SHARED.__sharedAt ? new Date(SHARED.__sharedAt).toLocaleString('ko-KR') : '';
+  if(ready && SHARED.__sharedAt) mmsAsofShow([{ label:'마지막 저장', t:Date.parse(SHARED.__sharedAt), kind:'save' }]);
   let html = '<span class="vb-tag">공유 보기</span>';
   if(ready){
     html += '<span>담당자(오정민)가 올린 발주현황을 <b>읽기전용</b>으로 보여 줍니다. 추가·수정·삭제는 되지 않습니다.</span>'
@@ -8286,6 +8296,9 @@ renderRetiredBanner();
   .mms-bar *{box-sizing:border-box}
   .mms-bar b{font-weight:600}
   .mms-bar .mms-loc{white-space:nowrap}
+  .mms-bar .mms-asof{font-weight:600}
+  .mms-bar .mms-asof[hidden]{display:none}
+  html:not(#_) .mms-bar .mms-asof.late{background:#ed6c00;color:#160c02;padding:1px 9px;border-radius:999px}
   .mms-bar .mms-t{flex:1;min-width:180px;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
   .mms-bar .mms-t > *{margin:0 !important;padding:0 !important;justify-content:flex-start !important;text-align:left !important;
     font-size:inherit !important;color:inherit;background:none;border:0;line-height:inherit}
@@ -8296,12 +8309,66 @@ renderRetiredBanner();
   @media print{.mms-bar{display:none}}
 </style>
 <script>
+(function () {
+  /* ── 자료 기준 시각 (2026-12-28) ── 포털 common/mms-store.js 와 정민님 대시보드 4개가 같은 규칙을 쓴다.
+   * 항목: { label:'태성정밀', t:시각, kind:'auto'(이카운트 자동) | 'daily'(BOM, 하루 한 번) | 'file'(올린 엑셀) | 'save'(직접 입력 저장), got:받은 시각 }
+   * 자동 수집은 평일 07~19시 매시 정각. 한 번 빠진 것은 봐주고, 정각에서 1시간 30분이 지나도 그 회차 자료가 없으면 '늦음'.
+   * 밤(20시~08시 30분)과 주말에는 원래 새 자료가 없으므로 늦음으로 보지 않는다. */
+  var ASOF_H = 36e5;
+  function asofKst(t) { return new Date(t + 9 * ASOF_H); }      // getUTC… 로 읽으면 한국 시각
+  function asofFmt(t) {
+    var d = asofKst(t), p = function (n) { return String(n).padStart(2, '0'); };
+    return (d.getUTCFullYear() !== asofKst(Date.now()).getUTCFullYear() ? d.getUTCFullYear() + '-' : '') +
+      p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+  }
+  function asofLate(x, now) {
+    if (x.kind !== 'auto' && x.kind !== 'daily') return false;
+    var k = asofKst(now), wd = k.getUTCDay(), hm = k.getUTCHours() * 60 + k.getUTCMinutes();
+    if (wd === 0 || wd === 6 || hm < 510 || hm >= 1200) return false;
+    if (x.kind === 'daily') return now - x.t > 50 * ASOF_H;
+    var slot = Math.floor((now - 1.5 * ASOF_H) / ASOF_H) * ASOF_H;
+    for (var i = 0; i < 100; i++, slot -= ASOF_H) {
+      var s = asofKst(slot), h = s.getUTCHours(), w = s.getUTCDay();
+      if (w >= 1 && w <= 5 && h >= 7 && h <= 19) break;
+    }
+    return x.t < slot;
+  }
+  /* → { text, late } : late 1 = 수집이 늦어짐(주황), 2 = 받아 둔 지 오래됨(다시 받기 안내) */
+  function asofLine(items) {
+    items = (items || []).filter(function (x) { return x && isFinite(x.t) && x.t > 0; });
+    if (!items.length) return null;
+    var now = Date.now(), auto = [], rest = [], late = 0;
+    items.forEach(function (x) {
+      if (asofLate(x, x.got || now)) late = 1;
+      else if (!late && asofLate(x, now) && performance.now() > 60000) late = 2;   // 막 열어 새로 받는 중일 때는 안내하지 않는다
+      (x.kind === 'auto' || x.kind === 'daily' ? auto : rest).push(x.label + ' ' + asofFmt(x.t));
+    });
+    var s = (auto.length ? [auto.join(' · ') + ' 기준'] : []).concat(rest).join(' · ');
+    return { late: late, text: late === 1 ? '⚠ 업데이트가 늦어지고 있어요 · ' + s
+      : late === 2 ? '🕒 ' + s + ' · 연 지 오래됐어요, ↻ 다시 받기를 눌러 주세요' : '✅ ' + s };
+  }
+
+  window.mmsAsofLine = asofLine;
+  /* 공통 줄에 기준 시각을 보여 준다. 줄이 만들어지기 전에 불러도 window.__mmsAsof 에 남아 있다가 줄이 생길 때 그려진다 */
+  window.mmsAsof = function (items) {
+    if (items) window.__mmsAsof = items;
+    var el = document.getElementById('mmsAsof'); if (!el) return;
+    var line = asofLine(window.__mmsAsof);
+    el.hidden = !line; el.textContent = line ? line.text : '';
+    el.className = 'mms-asof' + (line && line.late === 1 ? ' late' : '');
+    el.title = '이 화면이 쓰는 자료의 기준 시각입니다. 이카운트 자료는 평일 07~19시에 매시간 업데이트됩니다.';
+  };
+  setInterval(function () { window.mmsAsof(); }, 60 * 1000);
+})();
+</script>
+<script>
 /* mmsCommonBar({ loc:'오정민매니저 › 판매현황', move:['spTop'], onReload, upload:{label, accept, onFile(file)}, canUpload:()=>Promise<boolean> }) */
 function mmsCommonBar(opt){
   const bar = document.createElement('div'); bar.className = 'mms-bar';
   const loc = document.createElement('span'); loc.className = 'mms-loc'; loc.innerHTML = '☁ <b>MMS</b> › ' + opt.loc;
   const t = document.createElement('span'); t.className = 'mms-t';
-  bar.append(loc, t);
+  const asof = document.createElement('span'); asof.id = 'mmsAsof'; asof.className = 'mms-asof'; asof.hidden = true;
+  bar.append(loc, asof, t);
   (opt.move || []).forEach(id => { const el = document.getElementById(id); if (el) t.appendChild(el); });
   let up = null, file = null;
   if (opt.upload) {
@@ -8325,6 +8392,7 @@ function mmsCommonBar(opt){
     bar.append(re);
   }
   document.body.insertBefore(bar, document.body.firstChild);
+  window.mmsAsof();
   return bar;
 }
 </script>
