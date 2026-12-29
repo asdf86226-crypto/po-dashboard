@@ -944,7 +944,7 @@
         <button class="btn ghost" id="pocReset">초기화</button>
         <button class="btn ghost" id="pocDownload">⬇ CSV 다운로드</button>
         <button class="btn brass" id="pocPrint">🖨 발주서 인쇄/PDF</button>
-        <button class="btn ghost" id="pocMsSetup" title="아웃룩(마이크로소프트 365)에 연결하면 메일 쓰기 때 PDF가 첨부된 메일이 임시보관함에 만들어져요">⚙ 아웃룩 연결</button>
+        <button class="btn ghost" id="pocMsSetup" title="회사 계정으로 로그인해 아웃룩 임시보관함에 메일을 만들 수 있는지 확인해요">⚙ 아웃룩 연결</button>
         <button class="btn ghost" id="pocMailAll" title="모든 업체의 발주서 메일을 아웃룩 임시보관함에 한 번에 만들어요">✉ 전체 업체 메일 만들기</button>
       </div>
     </div>
@@ -3142,7 +3142,9 @@ async function spDailyBackup(t, text){
   }catch(e){ if(!(e && e.status === 412)){ console.warn('[발주현황 백업] 실패', e && e.message); return; } }
   try{ localStorage.setItem('po_dash:spBakDay', day); }catch(e){}
 }
+let _mailtoOpening = false;   // 메일 창(mailto)을 여는 순간 — 화면을 떠나는 게 아니라서 '나가시겠습니까?' 확인을 띄우지 않는다
 window.addEventListener('beforeunload', e => {
+  if(_mailtoOpening) return;
   if(SP_MASTER && _spReady && (spSave.state === 'dirty' || spSave.state === 'saving')){
     spSaveNow(); e.preventDefault(); e.returnValue = '';
   }
@@ -5563,22 +5565,31 @@ async function downloadPocPdf(gi){
 }
 
 // ─── 아웃룩(마이크로소프트 365) 연결 — PDF 첨부된 메일을 임시보관함에 만들기 ───
-// 마이크로소프트 앱 등록 정보(클라이언트 ID·테넌트 ID)는 비밀번호가 아니라 이 브라우저에만 저장.
+// 쉐어포인트 로그인과 같은 회사 앱을 쓴다(ID를 손으로 넣지 않음). 예전에 이 브라우저에 직접 넣어 둔 값(msGraphCfg)이 있으면 그 값을 먼저 쓴다.
 // 로그인은 마이크로소프트 창에서 직접 하고, 대시보드는 비밀번호를 보지 않는다.
 const MS_CFG_KEY = 'msGraphCfg';
+const MS_OK_KEY = 'msGraphOk';   // 이 브라우저에서 메일 권한까지 확인된 앱 (있으면 로그인 창 없이 조용히)
+const MS_DEFAULT_CFG = { clientId:'04714dbd-d7c3-4e27-b5e1-21ca15176c83', tenantId:'affff796-2619-44f3-979f-6d2852623593' };
 const MS_SCOPES = ['Mail.ReadWrite'];
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function getMsCfg(){
   try{
     const c = JSON.parse(localStorage.getItem(MS_CFG_KEY) || 'null');
-    return (c && c.clientId) ? c : null;
-  }catch(e){ return null; }
+    if(c && GUID_RE.test(c.clientId) && GUID_RE.test(c.tenantId)) return c;
+  }catch(e){}
+  return MS_DEFAULT_CFG;
 }
+function msConnected(){ try{ return localStorage.getItem(MS_OK_KEY) === getMsCfg().clientId; }catch(e){ return false; } }
+function setMsConnected(on){
+  if(on === msConnected()) return;
+  try{ if(on) localStorage.setItem(MS_OK_KEY, getMsCfg().clientId); else localStorage.removeItem(MS_OK_KEY); }catch(e){}
+  renderMsSetup();
+}
+function renderMsSetup(){ document.getElementById('pocMsSetup').textContent = msConnected() ? '✅ 아웃룩 연결됨' : '⚙ 아웃룩 연결'; }
 function msRedirectUri(){ return new URL('auth.html', location.href).href.split('#')[0].split('?')[0]; }
 let _msalApp = null, _msalKey = '';
 async function getMsalApp(){
   const cfg = getMsCfg();
-  if(!cfg) throw new Error('아웃룩 연결 설정이 없습니다');
   await loadScriptOnce('vendor/msal-browser.min.js');
   const key = cfg.clientId + '|' + cfg.tenantId;
   if(!_msalApp || _msalKey !== key){
@@ -5600,11 +5611,13 @@ async function getMsToken(){
   const cfg = getMsCfg();
   const accs = app.getAllAccounts();
   const acc = accs.find(a=> a.tenantId === cfg.tenantId) || accs[0];
-  if(acc){
+  // 메일 권한을 아직 확인 못 한 브라우저는 바로 로그인 창으로 (조용히 먼저 시도하다 시간이 지나면 브라우저가 창을 막는다)
+  if(acc && msConnected()){
     try{ return (await app.acquireTokenSilent({ scopes:MS_SCOPES, account:acc })).accessToken; }
-    catch(e){ /* 만료·권한 변경 → 아래 로그인 창으로 */ }
+    catch(e){ setMsConnected(false); /* 만료·권한 변경 → 아래 로그인 창으로 */ }
   }
-  const r = await app.acquireTokenPopup({ scopes:MS_SCOPES, prompt: acc ? undefined : 'select_account' });
+  const r = await app.acquireTokenPopup({ scopes:MS_SCOPES, account: acc || undefined, prompt: acc ? undefined : 'select_account' });
+  setMsConnected(true);
   return r.accessToken;
 }
 async function graphCall(token, method, path, body){
@@ -5645,30 +5658,12 @@ function msErrorText(e){
   if(/popup_window_error|empty_window_error|popup.*block/i.test(s)) return '로그인 창(팝업)이 차단됐어요. 주소창 오른쪽의 팝업 차단 아이콘을 눌러 "항상 허용"으로 바꾼 뒤 다시 눌러주세요.';
   if(/AADSTS90094|AADSTS90095|admin.*(consent|approval)|needs admin/i.test(s)) return '회사 관리자 승인이 필요해요. 전산 담당자에게 "발주현황 대시보드 앱의 Mail.ReadWrite 권한 관리자 동의"를 요청해주세요.';
   if(/AADSTS65001|consent_required|interaction_required/i.test(s)) return '메일 권한 허용이 필요해요. 다시 눌러서 로그인 창에서 "수락"을 눌러주세요.';
-  if(/AADSTS700016|AADSTS90002|invalid_client|unauthorized_client/i.test(s)) return '앱 등록 정보(클라이언트 ID / 테넌트 ID)가 맞지 않아요. "⚙ 아웃룩 연결"에서 다시 확인해주세요.';
+  if(/AADSTS700016|AADSTS90002|invalid_client|unauthorized_client/i.test(s)) return '회사 로그인 앱 정보가 맞지 않아요. 전산 담당자에게 확인을 요청해주세요.';
   if(/AADSTS50011|redirect_uri/i.test(s)) return '앱 등록의 리디렉션 주소가 다릅니다. 다음 주소를 "단일 페이지 애플리케이션(SPA)" 으로 등록해주세요:\n' + msRedirectUri();
   if(e && (e.status === 401 || e.status === 403)) return '메일 권한이 없어요. 앱 등록 → API 권한에 Microsoft Graph "Mail.ReadWrite"(위임)가 있는지 확인해주세요.';
   return s.trim().slice(0, 400);
 }
 async function setupOutlook(){
-  const cur = getMsCfg() || {};
-  const cid = prompt('① 아웃룩 연결 — 애플리케이션(클라이언트) ID\n\n마이크로소프트 앱 등록 → 개요 화면에 있는 값을 붙여넣어 주세요.\n(비우고 확인 = 연결 해제)', cur.clientId || '');
-  if(cid === null) return;
-  if(!cid.trim()){
-    if(cur.clientId && confirm('아웃룩 연결을 해제할까요?')){
-      try{ localStorage.removeItem(MS_CFG_KEY); }catch(e){}
-      _msalApp = null; _msalKey = '';
-      toast('아웃룩 연결을 해제했습니다');
-      renderPocResult();
-    }
-    return;
-  }
-  if(!GUID_RE.test(cid.trim())){ alert('클라이언트 ID 형식이 아니에요.\n예: 1a2b3c4d-1234-5678-9abc-1234567890ab'); return; }
-  const tid = prompt('② 디렉터리(테넌트) ID\n\n같은 개요 화면, 클라이언트 ID 바로 아래에 있어요.', cur.tenantId || '');
-  if(tid === null) return;
-  if(!GUID_RE.test(tid.trim())){ alert('테넌트 ID 형식이 아니에요.\n예: 1a2b3c4d-1234-5678-9abc-1234567890ab'); return; }
-  try{ localStorage.setItem(MS_CFG_KEY, JSON.stringify({ clientId:cid.trim(), tenantId:tid.trim() })); }catch(e){}
-  renderPocResult();
   // 바로 로그인해서 임시보관함에 접근되는지 확인
   try{
     toast('마이크로소프트 로그인 창에서 로그인해주세요…', 4000);
@@ -5681,7 +5676,7 @@ async function setupOutlook(){
   }
 }
 
-// 메일 쓰기 버튼 — 아웃룩 연결돼 있으면 PDF 첨부된 메일을 임시보관함에, 아니면 메일 창(mailto)
+// 메일 쓰기 버튼 — PDF 첨부된 메일을 임시보관함에. 안 되면 이유를 알리고 메일 창(mailto)으로 할지 묻는다
 let pocMailBusy = false;
 async function draftPocGroups(gis){
   if(pocMailBusy){ toast('메일 만드는 중입니다… 잠시만 기다려주세요'); return; }
@@ -5730,6 +5725,8 @@ async function openPocMailFallback(gi){
     toast('📎 발주서 PDF 만드는 중…', 30000);
     saved = await downloadPocPdf(gi);
   }catch(e){ console.warn('PDF 저장 실패', e); }
+  _mailtoOpening = true;
+  setTimeout(()=>{ _mailtoOpening = false; }, 1000);
   window.location.href = m.url;
   toast((saved ? `⬇ "${saved}" 저장됨 · 아웃룩 메일 창에 끌어다 놓아 첨부해주세요` : '✉ 메일 창을 열었습니다 · 발주서 PDF를 첨부한 뒤 보내주세요')
     + (m.shown < m.total ? ` · 본문엔 ${m.shown}건만 적고 "외 ${m.total-m.shown}건" 으로 표시했어요` : ''), 7000);
@@ -5745,8 +5742,7 @@ function openPocMail(gi){
   if(!g){ toast('메일을 쓸 항목이 없습니다'); return; }
   if(!confirmMissingEmail(g[0])) return;
   recordPoDoc(gi, '메일');
-  if(getMsCfg()) draftPocGroups([gi]);
-  else openPocMailFallback(gi);
+  draftPocGroups([gi]);
 }
 document.getElementById('pocResult').addEventListener('click', e=>{
   const pb = e.target.closest('[data-poc-print]');
@@ -5757,10 +5753,6 @@ document.getElementById('pocResult').addEventListener('click', e=>{
 document.getElementById('pocMsSetup').addEventListener('click', setupOutlook);
 document.getElementById('pocMailAll').addEventListener('click', ()=>{
   if(!pocGroupsCache.length){ toast('메일을 만들 항목이 없습니다'); return; }
-  if(!getMsCfg()){
-    alert('"전체 업체 메일 만들기"는 아웃룩 연결 후 사용할 수 있어요.\n"⚙ 아웃룩 연결" 버튼을 먼저 눌러주세요.');
-    return;
-  }
   const names = pocGroupsCache.map(([n])=>n);
   const noMail = names.filter(n=>{ const s = findSupplierByName(n); return !(s && s.email); });
   if(!confirm(`${names.length}개 업체의 발주서 메일을 아웃룩 임시보관함에 만들까요? (PDF 첨부)\n\n• ` + names.join('\n• ')
@@ -5843,8 +5835,7 @@ function renderPocResult(){
 
   // 업체별 PDF/메일 버튼에서 쓰기 위해 묶음 정보를 보관
   pocGroupsCache = Object.entries(groups);
-  const msOn = !!getMsCfg();
-  document.getElementById('pocMsSetup').textContent = msOn ? '✅ 아웃룩 연결됨' : '⚙ 아웃룩 연결';
+  renderMsSetup();
 
   // 화면 표시용 (한글)
   resultEl.innerHTML = Object.entries(groups).map(([supName, items], gi)=>{
@@ -5879,7 +5870,7 @@ function renderPocResult(){
       <div class="poc-group-head"><span>${supName} <span class="sub">${items.length}건${hasDom?' · 합계 '+fmtKrw(domT.total)+' (부가세 포함)':''}</span></span>
         <span class="poc-head-right no-print">${mailTo}
           <button type="button" class="poc-act" data-poc-print="${gi}">🖨 이 업체 PDF</button>
-          <button type="button" class="poc-act mail" data-poc-mail="${gi}" title="${msOn ? 'PDF가 첨부된 메일을 아웃룩 임시보관함에 만들어요' : 'PDF를 저장하고 아웃룩 메일 창을 열어요 (첨부는 끌어다 놓기)'}">${msOn ? '📎 메일+PDF 만들기' : '✉ 메일 쓰기'}</button>
+          <button type="button" class="poc-act mail" data-poc-mail="${gi}" title="PDF가 첨부된 메일을 아웃룩 임시보관함에 만들어요">📎 메일+PDF 만들기</button>
         </span></div>
       <table class="poc-table"><colgroup>${cols}</colgroup><thead>${head}</thead><tbody>${rows}</tbody>${footer}</table>
     </div>`;
